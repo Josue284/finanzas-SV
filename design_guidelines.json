@@ -1,0 +1,111 @@
+{
+  "theme_and_archetype": {
+    "domain": "Finance, Personal Wealth, Fintech Mobile App",
+    "theme": "Hybrid (Light/Dark Toggle Required)",
+    "archetype": "Archetype 4 (Swiss & High-Contrast) + Fintech Elegance",
+    "rationale": "The app needs a modern, minimalist fintech style inspired by Revolut/N26 (Dark) and Fintonic/BBVA (Light). We need stark contrast, precise typography, and a sense of trust/security. No playful colors, strictly premium, functional, and thumb-friendly."
+  },
+  "design_principles": [
+    "Contrast over saturation. The interface must feel like an elite financial tool, not a social media app.",
+    "Bento Grids / Flat Surfaces: Cards must rely on 1px subtle borders (Swiss style) rather than heavy drop shadows.",
+    "Typography as hierarchy: Use font size and weight to define information importance. Main balances must be large and striking.",
+    "Native touch mechanics: Ensure 44px minimum touch targets and large, thumb-reachable bottom actions (Bottom Tabs, Floating Actions, Bottom Sheets)."
+  ],
+  "typography": {
+    "rules": "Use Outfit or Manrope for precision and premium feel. If using default system fonts, heavily rely on bold weights for numbers and headers to emulate premium fintech apps.",
+    "headings": {
+      "family": "Outfit, System (sans-serif)",
+      "weights": ["600", "700", "800"],
+      "sizes": {
+        "h1_balance": 48,
+        "h2_section": 28,
+        "h3_card": 20
+      }
+    },
+    "body": {
+      "family": "Manrope, System (sans-serif)",
+      "weights": ["400", "500"],
+      "sizes": {
+        "base": 16,
+        "small": 14,
+        "caption": 12
+      }
+    }
+  },
+  "colors": {
+    "light": {
+      "background_primary": "#F8FAFC",
+      "background_secondary": "#FFFFFF",
+      "text_primary": "#0A0A0A",
+      "text_secondary": "#64748B",
+      "accent_primary": "#4338CA",
+      "accent_secondary": "#E0E7FF",
+      "status_positive": "#10B981",
+      "status_negative": "#EF4444",
+      "border": "#E2E8F0"
+    },
+    "dark": {
+      "background_primary": "#0A0A0C",
+      "background_secondary": "#141417",
+      "text_primary": "#FFFFFF",
+      "text_secondary": "#A1A1AA",
+      "accent_primary": "#E2FD70",
+      "accent_secondary": "#27272A",
+      "status_positive": "#10B981",
+      "status_negative": "#F87171",
+      "border": "#27272A"
+    }
+  },
+  "spacing_and_layout": {
+    "padding": {
+      "screen_edge": 24,
+      "card_internal": 20,
+      "list_item": 16
+    },
+    "border_radius": {
+      "button": 12,
+      "card": 20,
+      "bottom_sheet": 24,
+      "pill": 9999
+    }
+  },
+  "components_strategy": {
+    "buttons": "Solid pill-shaped (borderRadius: 9999) or slightly rounded rectangles (borderRadius: 12) for primary CTAs. Minimum height 52px. Use high contrast colors.",
+    "cards": "Flat cards with 1px border. Do not use heavy drop shadows. Background matches 'secondary' palette colors to stand out from primary background.",
+    "inputs": "Minimalist underline or very subtle gray background (borderRadius: 12). Height 56px. Clear focus state borders.",
+    "bottom_sheets": "Must be used heavily for quick actions like 'Register Expense' (with AI categorizer) or 'View Goal Details' to keep context without full navigation.",
+    "icons": "Use lucide-react-native for clean, minimal, stroke-based icons. Keep stroke width crisp (2px)."
+  },
+  "motion_and_animations": {
+    "library": "react-native-reanimated",
+    "rules": "Provide smooth layout transitions. Animate the bottom sheet entering/exiting. Subtle scale down on button press (e.g., scale to 0.96) for tactile feedback."
+  },
+  "image_urls": [
+    {
+      "url": "https://images.unsplash.com/photo-1772413438631-a4bc7ccf0f4a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODh8MHwxfHNlYXJjaHwxfHxhYnN0cmFjdCUyMGZpbmFuY2UlMjBtaW5pbWFsfGVufDB8fHx8MTc3NjgyMjA0NHww&ixlib=rb-4.1.0&q=85",
+      "category": "onboarding_goals",
+      "description": "Gold coins and trending arrow for the Financial Goals & Savings onboarding screen."
+    },
+    {
+      "url": "https://images.pexels.com/photos/7821902/pexels-photo-7821902.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "category": "onboarding_budget",
+      "description": "Green credit card on wooden surface with blurred focus, perfect for the Budget Control onboarding screen."
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1768101225267-c6fc5678c113?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxODh8MHwxfHNlYXJjaHwyfHxhYnN0cmFjdCUyMGZpbmFuY2UlMjBtaW5pbWFsfGVufDB8fHx8MTc3NjgyMjA0NHww&ixlib=rb-4.1.0&q=85",
+      "category": "background_premium",
+      "description": "Modern glass skyscrapers for profile header or dashboard premium abstract texture."
+    }
+  ],
+  "instructions_to_main_agent": [
+    "CRITICAL: This is a React Native (Expo) app. Do NOT use HTML/DOM elements like <div>, <span>, or web-based UI libraries (like Shadcn).",
+    "Use ONLY React Native primitives: View, Text, TouchableOpacity, ScrollView, TextInput, Modal, etc.",
+    "STRICT RULE: Do NOT use Tailwind CSS. You must use pure StyleSheet.create() for all styling, mapped exactly to the spacing, font sizes, and colors provided in this JSON.",
+    "Theme Implementation: Implement a global theme context or use React Native's useColorScheme hook to dynamically toggle between the defined light and dark color palettes.",
+    "Data-TestId constraint: For end-to-end testing in React Native, apply `testID='your-kebab-case-id'` to all interactive components instead of `data-testid`.",
+    "Animations constraint: Utilize `react-native-reanimated` for entering/exiting layout transitions (e.g. list items appearing smoothly) and bottom sheets.",
+    "Icons constraint: Install and use `lucide-react-native` for all iconography. Keep strokes crisp and minimal.",
+    "Forms constraint: The 'Registro rápido de gasto' must be a clean Bottom Sheet with clear typography, focusing on AI suggested categories. Avoid native Alerts for complex inputs.",
+    "Accessibility: Minimum touch target size must be 44x44. Text must maintain strict contrast rules."
+  ]
+}
