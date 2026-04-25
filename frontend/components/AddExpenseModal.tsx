@@ -8,6 +8,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { apiRequest } from '../utils/api';
 import { CATEGORIES, getCategoryById } from '../constants/categories';
+import { useTranslation } from '../i18n';
+import { spacing, fontSize, maxContentWidth, touchTarget } from '../utils/responsive';
 
 interface Props {
   visible: boolean;
@@ -18,6 +20,7 @@ interface Props {
 export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Props) {
   const { theme } = useTheme();
   const { token } = useAuth();
+  const { t } = useTranslation();
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('food');
@@ -27,7 +30,6 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
   const [saving, setSaving] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Reset on open
   useEffect(() => {
     if (visible) {
       setName(''); setAmount(''); setCategoryId('food');
@@ -35,7 +37,6 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
     }
   }, [visible]);
 
-  // AI categorization debounce
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     if (name.trim().length < 2) { setAiSuggested(null); return; }
@@ -81,22 +82,20 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
         <View style={s.sheet}>
           <View style={s.handle} />
 
-          {/* Title Row */}
           <View style={s.titleRow}>
-            <Text style={s.title}>Add Expense</Text>
+            <Text style={s.title}>{t.agregar_gasto.titulo}</Text>
             <TouchableOpacity testID="close-add-modal-btn" onPress={onClose} style={s.closeBtn}>
               <Ionicons name="close" size={20} color={theme.text2} />
             </TouchableOpacity>
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-            {/* Name input */}
-            <Text style={s.label}>Expense Name</Text>
+            <Text style={s.label}>{t.agregar_gasto.nombre}</Text>
             <View style={s.inputRow}>
               <TextInput
                 testID="expense-name-input"
                 style={[s.input, { flex: 1 }]}
-                placeholder="e.g. McDonald's, Netflix..."
+                placeholder={t.agregar_gasto.placeholder_nombre}
                 placeholderTextColor={theme.text2}
                 value={name}
                 onChangeText={setName}
@@ -105,13 +104,12 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
               {aiLoading && <ActivityIndicator size="small" color={theme.accent} style={{ marginLeft: 8 }} />}
               {!aiLoading && aiSuggested && (
                 <View style={s.aiTag}>
-                  <Text style={s.aiTagText}>✨ AI</Text>
+                  <Text style={s.aiTagText}>{t.agregar_gasto.ia_tag}</Text>
                 </View>
               )}
             </View>
 
-            {/* Amount */}
-            <Text style={s.label}>Amount</Text>
+            <Text style={s.label}>{t.agregar_gasto.monto}</Text>
             <View style={s.amountRow}>
               <Text style={s.currSymbol}>$</Text>
               <TextInput
@@ -125,11 +123,10 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
               />
             </View>
 
-            {/* Category */}
             <View style={s.labelRow}>
-              <Text style={s.label}>Category</Text>
+              <Text style={s.label}>{t.agregar_gasto.categoria}</Text>
               {aiSuggested && (
-                <Text style={s.aiHint}>✨ AI suggested: {getCategoryById(aiSuggested).name}</Text>
+                <Text style={s.aiHint}>{t.agregar_gasto.sugerida}{getCategoryById(aiSuggested).name}</Text>
               )}
             </View>
             <View style={s.categoryGrid}>
@@ -146,18 +143,17 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
                 >
                   <Text style={{ fontSize: 20 }}>{cat.emoji}</Text>
                   <Text style={[s.catBtnText, categoryId === cat.id && { color: theme.fabText }]} numberOfLines={1}>
-                    {cat.name.split(' ')[0]}
+                    {cat.name}
                   </Text>
                 </TouchableOpacity>
               ))}
             </View>
 
-            {/* Note */}
-            <Text style={s.label}>Note (optional)</Text>
+            <Text style={s.label}>{t.agregar_gasto.nota}</Text>
             <TextInput
               testID="expense-note-input"
               style={[s.input, { height: 60, textAlignVertical: 'top' }]}
-              placeholder="Add a note..."
+              placeholder={t.agregar_gasto.placeholder_nota}
               placeholderTextColor={theme.text2}
               value={note}
               onChangeText={setNote}
@@ -173,7 +169,7 @@ export default function AddExpenseModal({ visible, onClose, onExpenseAdded }: Pr
               {saving ? (
                 <ActivityIndicator color={theme.fabText} />
               ) : (
-                <Text style={s.saveBtnText}>Add Expense</Text>
+                <Text style={s.saveBtnText}>{t.agregar_gasto.guardar}</Text>
               )}
             </TouchableOpacity>
 
@@ -189,27 +185,27 @@ const styles = (theme: any) =>
   StyleSheet.create({
     overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.overlay },
     kavContainer: { position: 'absolute', bottom: 0, left: 0, right: 0 },
-    sheet: { backgroundColor: theme.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 24, paddingBottom: Platform.OS === 'ios' ? 34 : 24, maxHeight: '90%' },
-    handle: { width: 40, height: 4, backgroundColor: theme.border, borderRadius: 2, alignSelf: 'center', marginVertical: 12 },
-    titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-    title: { fontSize: 20, fontWeight: '700', color: theme.text },
+    sheet: { backgroundColor: theme.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: spacing.lg, paddingBottom: Platform.OS === 'ios' ? 34 : spacing.lg, maxHeight: '90%', alignSelf: 'center', width: '100%', maxWidth: maxContentWidth },
+    handle: { width: 40, height: 4, backgroundColor: theme.border, borderRadius: 2, alignSelf: 'center', marginVertical: spacing.sm + 4 },
+    titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.md + 4 },
+    title: { fontSize: fontSize.xl, fontWeight: '700', color: theme.text },
     closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: theme.inputBg, justifyContent: 'center', alignItems: 'center' },
-    label: { fontSize: 13, fontWeight: '600', color: theme.text2, marginBottom: 8 },
-    labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-    aiHint: { fontSize: 11, color: theme.accent, fontWeight: '600' },
-    inputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 20 },
-    input: { backgroundColor: theme.inputBg, borderRadius: 12, padding: 14, fontSize: 16, color: theme.text, borderWidth: 1, borderColor: theme.border },
+    label: { fontSize: fontSize.sm, fontWeight: '600', color: theme.text2, marginBottom: spacing.sm },
+    labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: spacing.sm },
+    aiHint: { fontSize: fontSize.xs, color: theme.accent, fontWeight: '600' },
+    inputRow: { flexDirection: 'row', alignItems: 'center', marginBottom: spacing.md + 4 },
+    input: { backgroundColor: theme.inputBg, borderRadius: 12, padding: spacing.sm + 6, fontSize: fontSize.md, color: theme.text, borderWidth: 1, borderColor: theme.border, minHeight: touchTarget },
     aiTag: { backgroundColor: theme.accentSoft, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, marginLeft: 8 },
-    aiTagText: { fontSize: 11, fontWeight: '700', color: theme.accent },
-    amountRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.inputBg, borderRadius: 12, paddingHorizontal: 16, marginBottom: 20, borderWidth: 1, borderColor: theme.border },
-    currSymbol: { fontSize: 24, fontWeight: '700', color: theme.accent, marginRight: 8 },
-    amountInput: { flex: 1, fontSize: 32, fontWeight: '800', color: theme.text, paddingVertical: 12 },
-    categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 20 },
-    catBtn: { width: '22%', alignItems: 'center', padding: 8, borderRadius: 12, backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.border },
+    aiTagText: { fontSize: fontSize.xs, fontWeight: '700', color: theme.accent },
+    amountRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.inputBg, borderRadius: 12, paddingHorizontal: spacing.md, marginBottom: spacing.md + 4, borderWidth: 1, borderColor: theme.border },
+    currSymbol: { fontSize: fontSize.xxl, fontWeight: '700', color: theme.accent, marginRight: 8 },
+    amountInput: { flex: 1, fontSize: fontSize.display, fontWeight: '800', color: theme.text, paddingVertical: spacing.sm + 4 },
+    categoryGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.md + 4 },
+    catBtn: { width: '22%', alignItems: 'center', padding: spacing.sm, borderRadius: 12, backgroundColor: theme.inputBg, borderWidth: 1, borderColor: theme.border, minHeight: 72, justifyContent: 'center' },
     catBtnActive: { backgroundColor: theme.accent, borderColor: theme.accent },
     catBtnAiSuggested: { borderColor: theme.accent, borderWidth: 2 },
-    catBtnText: { fontSize: 10, color: theme.text2, marginTop: 4, fontWeight: '600' },
-    saveBtn: { backgroundColor: theme.accent, borderRadius: 12, height: 56, justifyContent: 'center', alignItems: 'center', marginTop: 8 },
+    catBtnText: { fontSize: fontSize.xs - 1, color: theme.text2, marginTop: 4, fontWeight: '600', textAlign: 'center' },
+    saveBtn: { backgroundColor: theme.accent, borderRadius: 12, height: Math.max(56, touchTarget + 12), justifyContent: 'center', alignItems: 'center', marginTop: spacing.sm },
     saveBtnDisabled: { opacity: 0.4 },
-    saveBtnText: { fontSize: 17, fontWeight: '700', color: theme.fabText },
+    saveBtnText: { fontSize: fontSize.lg, fontWeight: '700', color: theme.fabText },
   });

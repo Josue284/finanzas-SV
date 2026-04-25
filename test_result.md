@@ -101,3 +101,59 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+
+user_problem_statement: |
+  FinWise: app móvil de gestión financiera personal y familiar (Expo + FastAPI + MongoDB).
+  Funcionalidades: presupuesto, IA para gastos, metas, calendario, notificaciones push, OCR.
+  UI moderna, minimalista, responsive y 100% en español.
+
+backend:
+  - task: "Recomendaciones IA en español + category_id en alertas"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: "Prompt de GPT-4o ahora pide respuestas en español. Fallback i18n. budget_alerts incluye category_id para que el frontend pueda mapear nombres."
+
+frontend:
+  - task: "i18n español + responsive en TODAS las pantallas"
+    implemented: true
+    working: true
+    file: "/app/frontend/app/**, /app/frontend/components/AddExpenseModal.tsx, /app/frontend/utils/{api,responsive}.ts, /app/frontend/constants/categories.ts"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: |
+          Aplicado i18n+responsive a: login, register, onboarding, dashboard, expenses, budget, goals, reports, settings, AddExpenseModal, tabs/_layout.
+          - Categorías ahora están en español (Alimentación, Transporte, etc.) y se resuelven desde el catálogo local al renderizar.
+          - formatCurrency/formatDate/getMonthName ahora usan locale es-MX.
+          - Responsive: spacing, fontSize, maxContentWidth (600 en tablet), touchTarget para accesibilidad.
+          - Cap del scale a 1.25x para evitar fuentes gigantes en tablet.
+          - Verificado por screenshot en 390x844 (phone) y 768x1024 (tablet) — todo en español, layout adaptativo.
+
+metadata:
+  created_by: "main_agent"
+  version: "1.1"
+  test_sequence: 0
+  run_ui: false
+
+test_plan:
+  current_focus:
+    - "i18n español + responsive en TODAS las pantallas"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+  - agent: "main"
+    message: |
+      i18n español + responsive aplicado en toda la app. Listo para validación del usuario.
+      Próximo: implementar P0 notificaciones push de presupuesto, P1 calendario y P1 OCR de recibos.

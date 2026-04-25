@@ -8,24 +8,14 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { apiRequest, formatCurrency } from '../utils/api';
-
-const STEPS = [
-  { id: 1, title: 'Monthly Income', subtitle: "What's your total monthly income after taxes?", emoji: '💵' },
-  { id: 2, title: 'Fixed Expenses', subtitle: 'How much do you spend on rent, utilities, and other fixed bills?', emoji: '🏠' },
-  { id: 3, title: 'Primary Goal', subtitle: "What's your main financial goal?", emoji: '🎯' },
-];
-
-const GOALS = [
-  { id: 'save', label: 'Save More', emoji: '💰', desc: 'Build savings & emergency fund' },
-  { id: 'invest', label: 'Invest', emoji: '📈', desc: 'Grow wealth through investments' },
-  { id: 'debt', label: 'Pay Off Debt', emoji: '🔓', desc: 'Eliminate loans & credit cards' },
-  { id: 'emergency', label: 'Emergency Fund', emoji: '🛡️', desc: '3-6 months of expenses saved' },
-];
+import { useTranslation } from '../i18n';
+import { spacing, fontSize, maxContentWidth, touchTarget } from '../utils/responsive';
 
 export default function OnboardingScreen() {
   const { theme } = useTheme();
   const { token, updateUser } = useAuth();
   const router = useRouter();
+  const { t } = useTranslation();
   const [step, setStep] = useState(0);
   const [income, setIncome] = useState('');
   const [fixedExp, setFixedExp] = useState('');
@@ -33,15 +23,28 @@ export default function OnboardingScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const STEPS = [
+    { id: 1, title: t.onboarding.paso1_titulo, subtitle: t.onboarding.paso1_sub, emoji: '💵' },
+    { id: 2, title: t.onboarding.paso2_titulo, subtitle: t.onboarding.paso2_sub, emoji: '🏠' },
+    { id: 3, title: t.onboarding.paso3_titulo, subtitle: t.onboarding.paso3_sub, emoji: '🎯' },
+  ];
+
+  const GOALS = [
+    { id: 'save', label: t.onboarding.metas.ahorrar, emoji: '💰', desc: t.onboarding.metas.ahorrar_desc },
+    { id: 'invest', label: t.onboarding.metas.invertir, emoji: '📈', desc: t.onboarding.metas.invertir_desc },
+    { id: 'debt', label: t.onboarding.metas.deuda, emoji: '🔓', desc: t.onboarding.metas.deuda_desc },
+    { id: 'emergency', label: t.onboarding.metas.emergencia, emoji: '🛡️', desc: t.onboarding.metas.emergencia_desc },
+  ];
+
   const currentStep = STEPS[step];
 
   const handleNext = async () => {
     if (step === 0) {
-      if (!income || parseFloat(income) <= 0) { setError('Please enter a valid income'); return; }
+      if (!income || parseFloat(income) <= 0) { setError(t.auth.campos_requeridos); return; }
       setError('');
       setStep(1);
     } else if (step === 1) {
-      if (!fixedExp && fixedExp !== '0') { setError('Please enter your fixed expenses (or 0)'); return; }
+      if (!fixedExp && fixedExp !== '0') { setError(t.auth.campos_requeridos); return; }
       setError('');
       setStep(2);
     } else {
@@ -58,7 +61,7 @@ export default function OnboardingScreen() {
         updateUser({ onboarding_done: true, monthly_income: parseFloat(income) });
         router.replace('/(tabs)');
       } catch (e: any) {
-        setError(e.message || 'Setup failed');
+        setError(e.message || t.general.error);
       } finally {
         setLoading(false);
       }
@@ -70,7 +73,6 @@ export default function OnboardingScreen() {
     <SafeAreaView style={s.container}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled">
-          {/* Progress dots */}
           <View style={s.dotsRow}>
             {STEPS.map((_, i) => (
               <View key={i} style={[s.dot, i === step && s.dotActive, i < step && s.dotDone]} />
@@ -116,7 +118,7 @@ export default function OnboardingScreen() {
               </View>
               {income && fixedExp ? (
                 <View style={s.previewBox}>
-                  <Text style={s.previewLabel}>Available for budgeting</Text>
+                  <Text style={s.previewLabel}>{t.onboarding.disponible}</Text>
                   <Text style={s.previewAmount}>
                     {formatCurrency(Math.max(parseFloat(income) - parseFloat(fixedExp), 0))}
                   </Text>
@@ -151,13 +153,13 @@ export default function OnboardingScreen() {
             {loading ? (
               <ActivityIndicator color={theme.fabText} />
             ) : (
-              <Text style={s.primaryBtnText}>{step < 2 ? 'Continue →' : 'Set Up My Budget'}</Text>
+              <Text style={s.primaryBtnText}>{step < 2 ? t.onboarding.continuar : t.onboarding.configurar}</Text>
             )}
           </TouchableOpacity>
 
           {step > 0 && (
             <TouchableOpacity testID="onboarding-back-btn" onPress={() => setStep(step - 1)} style={s.backBtn}>
-              <Text style={s.backText}>← Back</Text>
+              <Text style={s.backText}>{t.general.atras}</Text>
             </TouchableOpacity>
           )}
         </ScrollView>
@@ -169,37 +171,37 @@ export default function OnboardingScreen() {
 const styles = (theme: any) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: theme.bg },
-    scroll: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 40, paddingBottom: 40 },
-    dotsRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 48 },
+    scroll: { flexGrow: 1, paddingHorizontal: spacing.horizontal, paddingTop: spacing.xl, paddingBottom: spacing.xl, alignSelf: 'center', width: '100%', maxWidth: maxContentWidth },
+    dotsRow: { flexDirection: 'row', justifyContent: 'center', gap: spacing.sm, marginBottom: spacing.xxl },
     dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.border },
     dotActive: { width: 24, backgroundColor: theme.accent },
     dotDone: { backgroundColor: theme.positive },
-    emoji: { fontSize: 56, textAlign: 'center', marginBottom: 16 },
-    title: { fontSize: 28, fontWeight: '800', color: theme.text, textAlign: 'center', marginBottom: 12 },
-    subtitle: { fontSize: 16, color: theme.text2, textAlign: 'center', lineHeight: 24, marginBottom: 40 },
-    errorBox: { backgroundColor: theme.negative + '22', borderRadius: 12, padding: 12, marginBottom: 16 },
-    errorText: { color: theme.negative, fontSize: 14, textAlign: 'center' },
-    inputBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.inputBg, borderRadius: 16, paddingHorizontal: 20, marginBottom: 24, borderWidth: 1, borderColor: theme.border },
-    currencySymbol: { fontSize: 32, fontWeight: '700', color: theme.accent, marginRight: 8 },
-    bigInput: { flex: 1, fontSize: 40, fontWeight: '700', color: theme.text, paddingVertical: 20 },
-    previewBox: { backgroundColor: theme.accentSoft, borderRadius: 12, padding: 16, alignItems: 'center', marginBottom: 24 },
-    previewLabel: { fontSize: 13, color: theme.text2, marginBottom: 4 },
-    previewAmount: { fontSize: 24, fontWeight: '800', color: theme.accent },
-    goalsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 32 },
+    emoji: { fontSize: 56, textAlign: 'center', marginBottom: spacing.md },
+    title: { fontSize: fontSize.xxl, fontWeight: '800', color: theme.text, textAlign: 'center', marginBottom: spacing.sm + 4 },
+    subtitle: { fontSize: fontSize.md, color: theme.text2, textAlign: 'center', lineHeight: 24, marginBottom: spacing.xl },
+    errorBox: { backgroundColor: theme.negative + '22', borderRadius: 12, padding: spacing.sm + 4, marginBottom: spacing.md },
+    errorText: { color: theme.negative, fontSize: fontSize.sm, textAlign: 'center' },
+    inputBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: theme.inputBg, borderRadius: 16, paddingHorizontal: spacing.lg, marginBottom: spacing.lg, borderWidth: 1, borderColor: theme.border },
+    currencySymbol: { fontSize: fontSize.display, fontWeight: '700', color: theme.accent, marginRight: spacing.sm },
+    bigInput: { flex: 1, fontSize: fontSize.hero, fontWeight: '700', color: theme.text, paddingVertical: spacing.lg },
+    previewBox: { backgroundColor: theme.accentSoft, borderRadius: 12, padding: spacing.md, alignItems: 'center', marginBottom: spacing.lg },
+    previewLabel: { fontSize: fontSize.sm, color: theme.text2, marginBottom: 4 },
+    previewAmount: { fontSize: fontSize.xxl, fontWeight: '800', color: theme.accent },
+    goalsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm + 4, marginBottom: spacing.xl, justifyContent: 'center' },
     goalCard: {
-      width: '47%', backgroundColor: theme.card, borderRadius: 16, padding: 16,
-      borderWidth: 2, borderColor: theme.border, alignItems: 'center',
+      width: '47%', backgroundColor: theme.card, borderRadius: 16, padding: spacing.md,
+      borderWidth: 2, borderColor: theme.border, alignItems: 'center', minHeight: 120,
     },
     goalCardActive: { borderColor: theme.accent, backgroundColor: theme.accentSoft },
-    goalEmoji: { fontSize: 32, marginBottom: 8 },
-    goalLabel: { fontSize: 15, fontWeight: '700', color: theme.text, textAlign: 'center', marginBottom: 4 },
-    goalDesc: { fontSize: 12, color: theme.text2, textAlign: 'center', lineHeight: 16 },
+    goalEmoji: { fontSize: 32, marginBottom: spacing.sm },
+    goalLabel: { fontSize: fontSize.md, fontWeight: '700', color: theme.text, textAlign: 'center', marginBottom: 4 },
+    goalDesc: { fontSize: fontSize.xs, color: theme.text2, textAlign: 'center', lineHeight: 16 },
     primaryBtn: {
-      backgroundColor: theme.accent, borderRadius: 12, height: 56,
-      justifyContent: 'center', alignItems: 'center', marginBottom: 16,
+      backgroundColor: theme.accent, borderRadius: 12, height: Math.max(56, touchTarget + 12),
+      justifyContent: 'center', alignItems: 'center', marginBottom: spacing.md,
     },
     btnDisabled: { opacity: 0.6 },
-    primaryBtnText: { fontSize: 17, fontWeight: '700', color: theme.fabText },
-    backBtn: { alignItems: 'center', paddingVertical: 12 },
-    backText: { color: theme.text2, fontSize: 15 },
+    primaryBtnText: { fontSize: fontSize.lg, fontWeight: '700', color: theme.fabText },
+    backBtn: { alignItems: 'center', paddingVertical: spacing.sm + 4, minHeight: touchTarget, justifyContent: 'center' },
+    backText: { color: theme.text2, fontSize: fontSize.md },
   });

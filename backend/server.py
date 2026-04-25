@@ -126,6 +126,22 @@ class ProfileUpdate(BaseModel):
     theme: Optional[str] = None
     financial_goal: Optional[str] = None
 
+class RecurringPaymentCreate(BaseModel):
+    name: str
+    amount: float
+    category_id: str
+    frequency: str = "monthly"  # monthly, weekly, yearly
+    day_of_month: int = 1
+    active: bool = True
+
+class RecurringPaymentUpdate(BaseModel):
+    name: Optional[str] = None
+    amount: Optional[float] = None
+    category_id: Optional[str] = None
+    frequency: Optional[str] = None
+    day_of_month: Optional[int] = None
+    active: Optional[bool] = None
+
 # ====== AI SERVICE ======
 
 async def ai_categorize_expense(name: str) -> str:
@@ -169,9 +185,9 @@ async def ai_get_recommendations(user_id: str) -> list:
         chat = LlmChat(
             api_key=api_key,
             session_id=f"rec-{uuid.uuid4()}",
-            system_message="""You are a financial advisor. Provide 3 actionable recommendations.
-Return ONLY a JSON array: [{"title":"short title","message":"brief advice max 20 words","type":"warning|tip|success"}]
-No markdown, just JSON."""
+            system_message="""Eres un asesor financiero personal. Provee 3 recomendaciones accionables EN ESPAÑOL.
+Devuelve SOLO un array JSON: [{"title":"título corto","message":"consejo breve máx 20 palabras","type":"warning|tip|success"}]
+Sin markdown, solo JSON. Todo el texto debe estar en español neutro de Latinoamérica."""
         ).with_model("openai", "gpt-4o")
         summary = f"Income: ${income}/month. Spent (30 days): ${total:.0f}. By category: {json.dumps({k: round(v,2) for k,v in cat_totals.items()})}"
         response = await chat.send_message(UserMessage(text=summary))
@@ -189,10 +205,52 @@ No markdown, just JSON."""
     except Exception as e:
         logger.error(f"AI recs error: {e}")
         return [
-            {"title": "Track Spending Daily", "message": "Review transactions daily to spot unnecessary spending early", "type": "tip"},
-            {"title": "50/30/20 Rule", "message": "Allocate 50% needs, 30% wants, 20% savings from your income", "type": "tip"},
-            {"title": "Emergency Fund First", "message": "Save 3-6 months of expenses before investing", "type": "success"},
+            {"title": "Registra tus gastos a diario", "message": "Revisa tus transacciones cada día para detectar gastos innecesarios temprano", "type": "tip"},
+            {"title": "Regla 50/30/20", "message": "Destina 50% a necesidades, 30% a gustos y 20% a ahorro de tus ingresos", "type": "tip"},
+            {"title": "Primero el fondo de emergencia", "message": "Ahorra 3 a 6 meses de gastos antes de invertir", "type": "success"},
         ]
+
+# ====== BUDGET NOTIFICATION HELPER ======
+
+async def check_budget_and_notify(user_id: str, category_id: str, month: int, year: int) -> Optional[Dict]:
+    """Check if expense pushes category over budget threshold and create notification"""
+    now = datetime.now(timezone.utc)
+    budget = await db.budget_categories.find_one({"user_id": user_id, "category_id": category_id, "month": month, "year": year})
+    if not budget or budget.get("limit", 0) <= 0:
+        return None
+    limit = budget["limit"]
+    start, end = month_range(year, month)
+    agg = await db.expenses.aggregate([
+        {"$match": {"user_id": user_id, "category_id": category_id, "date": {"$gte": start, "$lt": end}}},
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}}}
+    ]).to_list(1)
+    total = agg[0]["total"] if agg else 0
+    pct = (total / limit) * 100
+    if pct >= 100:
+        notif_type, title = "over_budget", f"Presupuesto excedido: {budget['name']}"
+        message = f"Has superado el límite de ${limit:.0f} en {budget['name']} ({pct:.0f}%)"
+    elif pct >= 80:
+        notif_type, title = "budget_warning", f"Alerta de presupuesto: {budget['name']}"
+        message = f"Llevas el {pct:.0f}% del presupuesto en {budget['name']}"
+    else:
+        return None
+    # Avoid duplicate notifications of same type in last 24h
+    recent = await db.notifications.find_one({
+        "user_id": user_id, "category_id": category_id, "type": notif_type,
+        "created_at": {"$gte": (now - timedelta(hours=24)).isoformat()}
+    })
+    if recent:
+        return None
+    notif = {
+        "user_id": user_id, "type": notif_type, "title": title, "message": message,
+        "category_id": category_id, "emoji": budget.get("emoji", "💰"),
+        "read": False, "created_at": now.isoformat()
+    }
+    result = await db.notifications.insert_one(notif)
+    notif["id"] = str(result.inserted_id)
+    notif.pop("_id", None)
+    notif.pop("user_id", None)
+    return notif
 
 # ====== APP ======
 
@@ -474,7 +532,7 @@ async def get_overview(current_user: Dict = Depends(get_current_user)):
         spent = agg2[0]["total"] if agg2 else 0
         limit = cat.get("limit", 0)
         if limit > 0 and (spent / limit * 100) >= 80:
-            alerts.append({"category": cat["name"], "emoji": cat.get("emoji", "💰"),
+            alerts.append({"category": cat["name"], "category_id": cat["category_id"], "emoji": cat.get("emoji", "💰"),
                            "spent": round(spent, 2), "limit": limit, "percentage": round(spent / limit * 100, 1)})
     user = await db.users.find_one({"_id": ObjectId(current_user["id"])})
     income = user.get("monthly_income", 0) if user else 0

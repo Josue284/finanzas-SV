@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../contexts/ThemeContext';
+import { fontSize, touchTarget } from '../../utils/responsive';
 
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
@@ -19,34 +20,34 @@ export default function TabLayout() {
           backgroundColor: theme.tabBar,
           borderTopColor: theme.border,
           borderTopWidth: 1,
-          height: 70,
+          height: Math.max(70, touchTarget + 26),
           paddingBottom: 10,
           paddingTop: 8,
         },
         tabBarActiveTintColor: theme.accent,
         tabBarInactiveTintColor: theme.text2,
-        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
+        tabBarLabelStyle: { fontSize: fontSize.xs, fontWeight: '600' },
       }}
     >
       <Tabs.Screen
         name="index"
-        options={{ title: 'Home', tabBarIcon: ({ focused }) => <TabIcon name="home" focused={focused} /> }}
+        options={{ title: 'Inicio', tabBarIcon: ({ focused }) => <TabIcon name="home" focused={focused} /> }}
       />
       <Tabs.Screen
         name="expenses"
-        options={{ title: 'Expenses', tabBarIcon: ({ focused }) => <TabIcon name="receipt" focused={focused} /> }}
+        options={{ title: 'Gastos', tabBarIcon: ({ focused }) => <TabIcon name="receipt" focused={focused} /> }}
       />
       <Tabs.Screen
         name="budget"
-        options={{ title: 'Budget', tabBarIcon: ({ focused }) => <TabIcon name="pie-chart" focused={focused} /> }}
+        options={{ title: 'Presupuesto', tabBarIcon: ({ focused }) => <TabIcon name="pie-chart" focused={focused} /> }}
       />
       <Tabs.Screen
         name="goals"
-        options={{ title: 'Goals', tabBarIcon: ({ focused }) => <TabIcon name="flag" focused={focused} /> }}
+        options={{ title: 'Metas', tabBarIcon: ({ focused }) => <TabIcon name="flag" focused={focused} /> }}
       />
       <Tabs.Screen
         name="reports"
-        options={{ title: 'Reports', tabBarIcon: ({ focused }) => <TabIcon name="bar-chart" focused={focused} /> }}
+        options={{ title: 'Reportes', tabBarIcon: ({ focused }) => <TabIcon name="bar-chart" focused={focused} /> }}
       />
     </Tabs>
   );
