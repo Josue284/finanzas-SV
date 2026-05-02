@@ -11,7 +11,7 @@ export const LightTheme = {
   card: '#FFFFFF',
   tabBar: '#FFFFFF',
   fabText: '#FFFFFF',
-  overlay: 'rgba(0,0,0,0.5)',
+  overlay: 'rgba(15,23,42,0.18)',
   inputBg: '#F1F5F9',
   amber: '#F59E0B',
 };

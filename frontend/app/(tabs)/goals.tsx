@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   ActivityIndicator, Modal, TextInput, Alert, RefreshControl,
-  KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView, Platform, Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -220,67 +220,107 @@ export default function GoalsScreen() {
       </ScrollView>
 
       {/* Add Goal Modal */}
-      <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
-        <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={() => setShowAddModal(false)} />
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.kavSheet}>
-          <ScrollView style={s.sheet} keyboardShouldPersistTaps="handled">
-            <View style={s.handle} />
-            <Text style={s.sheetTitle}>{t.metas.nueva_meta}</Text>
-            {[
-              { testID: 'goal-name-input', label: t.metas.nombre_meta, value: name, set: setName, placeholder: 'ej. Fondo de emergencia', numeric: false },
-              { testID: 'goal-amount-input', label: t.metas.monto_objetivo, value: targetAmount, set: setTargetAmount, placeholder: '10,000', numeric: true },
-              { testID: 'goal-date-input', label: t.metas.fecha_objetivo, value: targetDate, set: setTargetDate, placeholder: '2025-12-31', numeric: false },
-            ].map((f) => (
-              <View key={f.label} style={{ marginBottom: spacing.md }}>
-                <Text style={s.sheetLabel}>{f.label}</Text>
-                <TextInput
-                  testID={f.testID}
-                  style={s.sheetInput}
-                  placeholder={f.placeholder}
-                  placeholderTextColor={theme.text2}
-                  value={f.value}
-                  onChangeText={f.set}
-                  keyboardType={f.numeric ? 'decimal-pad' : 'default'}
-                />
-              </View>
-            ))}
-            <Text style={s.sheetLabel}>{t.metas.prioridad}</Text>
-            <View style={s.priorityRow}>
-              {[1, 2, 3].map((p) => (
-                <TouchableOpacity key={p} testID={`priority-${p}`} style={[s.priBtn, priority === p && s.priBtnActive]} onPress={() => setPriority(p)}>
-                  <Text style={[s.priText, priority === p && { color: theme.fabText }]}>{PRIORITY_LABELS[p]}</Text>
+      <Modal
+        visible={showAddModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAddModal(false)}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={s.modalRoot}
+          keyboardVerticalOffset={0}
+        >
+          <Pressable style={s.backdrop} onPress={() => setShowAddModal(false)} />
+          <View style={s.sheetWrap}>
+            <View style={s.sheet}>
+              <View style={s.handle} />
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+                {...(Platform.OS === 'ios' ? { automaticallyAdjustKeyboardInsets: true } : {})}
+              >
+                <Text style={s.sheetTitle}>{t.metas.nueva_meta}</Text>
+                {[
+                  { testID: 'goal-name-input', label: t.metas.nombre_meta, value: name, set: setName, placeholder: 'ej. Fondo de emergencia', numeric: false },
+                  { testID: 'goal-amount-input', label: t.metas.monto_objetivo, value: targetAmount, set: setTargetAmount, placeholder: '10,000', numeric: true },
+                  { testID: 'goal-date-input', label: t.metas.fecha_objetivo, value: targetDate, set: setTargetDate, placeholder: '2025-12-31', numeric: false },
+                ].map((f) => (
+                  <View key={f.label} style={{ marginBottom: spacing.md }}>
+                    <Text style={s.sheetLabel}>{f.label}</Text>
+                    <TextInput
+                      testID={f.testID}
+                      style={s.sheetInput}
+                      placeholder={f.placeholder}
+                      placeholderTextColor={theme.text2}
+                      value={f.value}
+                      onChangeText={f.set}
+                      keyboardType={f.numeric ? 'decimal-pad' : 'default'}
+                      returnKeyType="next"
+                    />
+                  </View>
+                ))}
+                <Text style={s.sheetLabel}>{t.metas.prioridad}</Text>
+                <View style={s.priorityRow}>
+                  {[1, 2, 3].map((p) => (
+                    <TouchableOpacity key={p} testID={`priority-${p}`} style={[s.priBtn, priority === p && s.priBtnActive]} onPress={() => setPriority(p)}>
+                      <Text style={[s.priText, priority === p && { color: theme.fabText }]}>{PRIORITY_LABELS[p]}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TouchableOpacity testID="save-goal-btn" style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={handleSave} disabled={saving}>
+                  {saving ? <ActivityIndicator color={theme.fabText} /> : <Text style={s.saveBtnText}>{t.metas.crear_meta}</Text>}
                 </TouchableOpacity>
-              ))}
+                <View style={{ height: spacing.lg }} />
+              </ScrollView>
             </View>
-            <TouchableOpacity testID="save-goal-btn" style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={handleSave} disabled={saving}>
-              {saving ? <ActivityIndicator color={theme.fabText} /> : <Text style={s.saveBtnText}>{t.metas.crear_meta}</Text>}
-            </TouchableOpacity>
-            <View style={{ height: 40 }} />
-          </ScrollView>
+          </View>
         </KeyboardAvoidingView>
       </Modal>
 
       {/* Contribute Modal */}
-      <Modal visible={showContributeModal} transparent animationType="slide" onRequestClose={() => setShowContributeModal(false)}>
-        <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={() => setShowContributeModal(false)} />
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.kavSheet}>
-          <View style={s.sheet}>
-            <View style={s.handle} />
-            <Text style={s.sheetTitle}>{t.metas.agregar_fondos}: "{selectedGoal?.name}"</Text>
-            <Text style={s.sheetLabel}>{t.metas.monto_fondos}</Text>
-            <TextInput
-              testID="contribute-amount-input"
-              style={s.sheetInput}
-              placeholder="0.00"
-              placeholderTextColor={theme.text2}
-              value={contributeAmount}
-              onChangeText={setContributeAmount}
-              keyboardType="decimal-pad"
-              autoFocus
-            />
-            <TouchableOpacity testID="confirm-contribute-btn" style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={handleContribute} disabled={saving}>
-              {saving ? <ActivityIndicator color={theme.fabText} /> : <Text style={s.saveBtnText}>{t.metas.confirmar}</Text>}
-            </TouchableOpacity>
+      <Modal
+        visible={showContributeModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowContributeModal(false)}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={s.modalRoot}
+          keyboardVerticalOffset={0}
+        >
+          <Pressable style={s.backdrop} onPress={() => setShowContributeModal(false)} />
+          <View style={s.sheetWrap}>
+            <View style={s.sheet}>
+              <View style={s.handle} />
+              <ScrollView
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                showsVerticalScrollIndicator={false}
+                {...(Platform.OS === 'ios' ? { automaticallyAdjustKeyboardInsets: true } : {})}
+              >
+                <Text style={s.sheetTitle}>{t.metas.agregar_fondos}: "{selectedGoal?.name}"</Text>
+                <Text style={s.sheetLabel}>{t.metas.monto_fondos}</Text>
+                <TextInput
+                  testID="contribute-amount-input"
+                  style={s.sheetInput}
+                  placeholder="0.00"
+                  placeholderTextColor={theme.text2}
+                  value={contributeAmount}
+                  onChangeText={setContributeAmount}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                  autoFocus
+                />
+                <TouchableOpacity testID="confirm-contribute-btn" style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={handleContribute} disabled={saving}>
+                  {saving ? <ActivityIndicator color={theme.fabText} /> : <Text style={s.saveBtnText}>{t.metas.confirmar}</Text>}
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -326,8 +366,11 @@ const styles = (theme: any) =>
     emptyBtn: { backgroundColor: theme.accent, borderRadius: 12, paddingHorizontal: spacing.lg, paddingVertical: spacing.md, minHeight: touchTarget, justifyContent: 'center' },
     emptyBtnText: { fontSize: fontSize.md, fontWeight: '700', color: theme.fabText },
     overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.overlay },
+    modalRoot: { flex: 1, justifyContent: 'flex-end' },
+    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: theme.overlay },
+    sheetWrap: { width: '100%', alignItems: 'center' },
     kavSheet: { position: 'absolute', bottom: 0, left: 0, right: 0 },
-    sheet: { backgroundColor: theme.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, alignSelf: 'center', width: '100%', maxWidth: maxContentWidth, maxHeight: '90%' },
+    sheet: { backgroundColor: theme.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, paddingBottom: Platform.OS === 'ios' ? 28 : spacing.md, width: '100%', maxWidth: maxContentWidth, maxHeight: '92%', shadowColor: '#000', shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.12, shadowRadius: 12, elevation: 12 },
     handle: { width: 40, height: 4, backgroundColor: theme.border, borderRadius: 2, alignSelf: 'center', marginBottom: spacing.md + 4 },
     sheetTitle: { fontSize: fontSize.xl, fontWeight: '700', color: theme.text, marginBottom: spacing.md + 4 },
     sheetLabel: { fontSize: fontSize.sm, fontWeight: '600', color: theme.text2, marginBottom: spacing.sm },

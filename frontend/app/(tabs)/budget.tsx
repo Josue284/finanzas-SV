@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   ActivityIndicator, Modal, TextInput, Alert, RefreshControl,
-  KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView, Platform, Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -166,38 +166,64 @@ export default function BudgetScreen() {
       </ScrollView>
 
       {/* Add/Edit Modal */}
-      <Modal visible={showAddModal} transparent animationType="slide" onRequestClose={() => setShowAddModal(false)}>
-        <TouchableOpacity style={s.overlay} activeOpacity={1} onPress={() => setShowAddModal(false)} />
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.kavSheet}>
-          <View style={s.sheet}>
-            <View style={s.handle} />
-            <Text style={s.sheetTitle}>{editItem ? `${t.presupuesto.editar} ${editItem.name}` : t.presupuesto.nueva_categoria}</Text>
-            {!editItem && (
-              <>
-                <Text style={s.sheetLabel}>{t.presupuesto.categoria}</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: spacing.md }} contentContainerStyle={{ gap: spacing.sm }}>
-                  {availCats.map((c) => (
-                    <TouchableOpacity key={c.id} testID={`select-cat-${c.id}`} style={[s.catChip, newCatId === c.id && s.catChipActive]} onPress={() => setNewCatId(c.id)}>
-                      <Text style={{ fontSize: 16 }}>{c.emoji}</Text>
-                      <Text style={[s.catChipText, newCatId === c.id && { color: theme.fabText }]}>{c.name}</Text>
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </>
-            )}
-            <Text style={s.sheetLabel}>{t.presupuesto.limite_mensual}</Text>
-            <TextInput
-              testID="budget-limit-input"
-              style={s.sheetInput}
-              placeholder="0.00"
-              placeholderTextColor={theme.text2}
-              value={newLimit}
-              onChangeText={setNewLimit}
-              keyboardType="decimal-pad"
-            />
-            <TouchableOpacity testID="save-budget-btn" style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={handleSaveCategory} disabled={saving}>
-              {saving ? <ActivityIndicator color={theme.fabText} /> : <Text style={s.saveBtnText}>{t.general.guardar}</Text>}
-            </TouchableOpacity>
+      <Modal
+        visible={showAddModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAddModal(false)}
+        statusBarTranslucent
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={s.modalRoot}
+          keyboardVerticalOffset={0}
+        >
+          <Pressable style={s.backdrop} onPress={() => setShowAddModal(false)} />
+          <View style={s.sheetWrap}>
+            <View style={s.sheet}>
+              <View style={s.handle} />
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                {...(Platform.OS === 'ios' ? { automaticallyAdjustKeyboardInsets: true } : {})}
+              >
+                <Text style={s.sheetTitle}>{editItem ? `${t.presupuesto.editar} ${editItem.name}` : t.presupuesto.nueva_categoria}</Text>
+                {!editItem && (
+                  <>
+                    <Text style={s.sheetLabel}>{t.presupuesto.categoria}</Text>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={{ marginBottom: spacing.md }}
+                      contentContainerStyle={{ gap: spacing.sm, paddingRight: spacing.md }}
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {availCats.map((c) => (
+                        <TouchableOpacity key={c.id} testID={`select-cat-${c.id}`} style={[s.catChip, newCatId === c.id && s.catChipActive]} onPress={() => setNewCatId(c.id)} activeOpacity={0.75}>
+                          <Text style={{ fontSize: 16 }}>{c.emoji}</Text>
+                          <Text style={[s.catChipText, newCatId === c.id && { color: theme.fabText }]}>{c.name}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </>
+                )}
+                <Text style={s.sheetLabel}>{t.presupuesto.limite_mensual}</Text>
+                <TextInput
+                  testID="budget-limit-input"
+                  style={s.sheetInput}
+                  placeholder="0.00"
+                  placeholderTextColor={theme.text2}
+                  value={newLimit}
+                  onChangeText={setNewLimit}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                />
+                <TouchableOpacity testID="save-budget-btn" style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={handleSaveCategory} disabled={saving}>
+                  {saving ? <ActivityIndicator color={theme.fabText} /> : <Text style={s.saveBtnText}>{t.general.guardar}</Text>}
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -233,8 +259,11 @@ const styles = (theme: any) =>
     addBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginHorizontal: spacing.horizontal, marginTop: spacing.sm, padding: spacing.md, borderRadius: 12, borderWidth: 2, borderColor: theme.accent, borderStyle: 'dashed', gap: spacing.sm, minHeight: touchTarget },
     addBtnText: { fontSize: fontSize.md, fontWeight: '600', color: theme.accent },
     overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: theme.overlay },
+    modalRoot: { flex: 1, justifyContent: 'flex-end' },
+    backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: theme.overlay },
+    sheetWrap: { width: '100%', alignItems: 'center' },
     kavSheet: { position: 'absolute', bottom: 0, left: 0, right: 0 },
-    sheet: { backgroundColor: theme.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, paddingBottom: spacing.xl + 8, alignSelf: 'center', width: '100%', maxWidth: maxContentWidth },
+    sheet: { backgroundColor: theme.bg2, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: spacing.lg, paddingBottom: Platform.OS === 'ios' ? 28 : spacing.md, width: '100%', maxWidth: maxContentWidth, maxHeight: '92%', shadowColor: '#000', shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.12, shadowRadius: 12, elevation: 12 },
     handle: { width: 40, height: 4, backgroundColor: theme.border, borderRadius: 2, alignSelf: 'center', marginBottom: spacing.md + 4 },
     sheetTitle: { fontSize: fontSize.xl, fontWeight: '700', color: theme.text, marginBottom: spacing.md + 4 },
     sheetLabel: { fontSize: fontSize.sm, fontWeight: '600', color: theme.text2, marginBottom: spacing.sm },

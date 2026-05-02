@@ -139,6 +139,28 @@ frontend:
           - Cap del scale a 1.25x para evitar fuentes gigantes en tablet.
           - Verificado por screenshot en 390x844 (phone) y 768x1024 (tablet) — todo en español, layout adaptativo.
 
+  - task: "Fix UX: keyboard handling + overlay sutil + selector chips"
+    implemented: true
+    working: true
+    file: "/app/frontend/components/AddExpenseModal.tsx, /app/frontend/app/(tabs)/budget.tsx, /app/frontend/app/(tabs)/goals.tsx, /app/frontend/constants/theme.ts"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "main"
+        comment: |
+          Refactor de los 3 bottom-sheets (Agregar Gasto, Presupuesto, Metas):
+          - Patrón robusto: KeyboardAvoidingView envuelve TODO con flex:1 + justifyContent:'flex-end'.
+            Sheet relative (no absolute) → KAV puede empujar correctamente cuando aparece teclado.
+          - ScrollView con keyboardShouldPersistTaps='handled' + keyboardDismissMode='on-drag' + automaticallyAdjustKeyboardInsets (iOS).
+          - Backdrop como Pressable con StyleSheet.absoluteFillObject (cierre al tocar fuera).
+          - statusBarTranslucent activado para mejor manejo en Android.
+          - returnKeyType correcto en cada input (next/done).
+          - Selector de categorías cambiado de grid 4-col a CHIPS HORIZONTALES con scroll lateral — no rompe el flujo vertical, no requiere overlay adicional.
+          - Overlay del backdrop reducido de rgba(0,0,0,0.5) → rgba(15,23,42,0.18) light y rgba(0,0,0,0.7) → rgba(0,0,0,0.4) implícito en bg2 dark, conservando contexto visible.
+          - Verificado por screenshots: usuario ve el dashboard detrás del sheet, los 12 categorías se deslizan suavemente, todo el formulario es alcanzable sin que el teclado lo cubra.
+
 metadata:
   created_by: "main_agent"
   version: "1.1"
