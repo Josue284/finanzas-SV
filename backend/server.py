@@ -109,6 +109,7 @@ class ExpenseCreate(BaseModel):
     date: Optional[str] = None
     note: Optional[str] = None
     is_ai_categorized: bool = False
+    group_id: Optional[str] = None
 
 class GoalCreate(BaseModel):
     name: str
@@ -152,6 +153,53 @@ class RecurringPaymentUpdate(BaseModel):
     alert_days_before: Optional[int] = None
     note: Optional[str] = None
     active: Optional[bool] = None
+
+class GroupCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+
+class GroupUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+
+class GroupJoin(BaseModel):
+    invite_code: str
+
+class GroupRoleUpdate(BaseModel):
+    role: str  # admin | editor | viewer
+
+VALID_ROLES = {"admin", "editor", "viewer"}
+WRITE_ROLES = {"admin", "editor"}
+
+
+def gen_invite_code(length: int = 6) -> str:
+    import string, random
+    chars = string.ascii_uppercase + string.digits
+    chars = chars.replace("O", "").replace("0", "").replace("I", "").replace("1", "")  # evitar confusiones
+    return "".join(random.choice(chars) for _ in range(length))
+
+
+async def get_user_role_in_group(user_id: str, group_id: str) -> Optional[str]:
+    """Devuelve 'admin'|'editor'|'viewer' o None si no es miembro activo."""
+    try:
+        member = await db.group_members.find_one({
+            "group_id": group_id, "user_id": user_id, "status": "active"
+        })
+        return member.get("role") if member else None
+    except Exception:
+        return None
+
+
+async def require_group_access(user_id: str, group_id: Optional[str], write: bool = False) -> Optional[str]:
+    """Si group_id está presente verifica que el usuario tenga acceso. Devuelve el rol."""
+    if not group_id:
+        return None
+    role = await get_user_role_in_group(user_id, group_id)
+    if not role:
+        raise HTTPException(403, "No tienes acceso a este grupo")
+    if write and role not in WRITE_ROLES:
+        raise HTTPException(403, "Solo administradores y editores pueden modificar")
+    return role
 
 # ====== AI SERVICE ======
 
@@ -573,58 +621,105 @@ expense_router = APIRouter(prefix="/expenses")
 @expense_router.get("")
 async def get_expenses(month: Optional[int] = Query(None), year: Optional[int] = Query(None),
                        category_id: Optional[str] = Query(None), limit: int = Query(50),
+                       group_id: Optional[str] = Query(None),
                        current_user: Dict = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
     m, y = month or now.month, year or now.year
     start, end = month_range(y, m)
-    query: Dict = {"user_id": current_user["id"], "date": {"$gte": start, "$lt": end}}
+    if group_id:
+        await require_group_access(current_user["id"], group_id, write=False)
+        query: Dict = {"group_id": group_id, "date": {"$gte": start, "$lt": end}}
+    else:
+        # Personal: gastos sin group_id (o que pertenezcan al usuario sin grupo)
+        query = {"user_id": current_user["id"], "group_id": None, "date": {"$gte": start, "$lt": end}}
     if category_id:
         query["category_id"] = category_id
     expenses = await db.expenses.find(query).sort("date", -1).to_list(limit)
-    return [{"id": str(e["_id"]), "name": e["name"], "amount": e["amount"],
-             "category_id": e["category_id"], "date": e["date"],
-             "note": e.get("note"), "is_ai_categorized": e.get("is_ai_categorized", False)} for e in expenses]
+    # Cargar nombres de creadores para gastos de grupo
+    creator_names: Dict[str, str] = {}
+    if group_id and expenses:
+        creator_ids = list({e.get("created_by_user_id") or e.get("user_id") for e in expenses if (e.get("created_by_user_id") or e.get("user_id"))})
+        users = await db.users.find({"_id": {"$in": [ObjectId(cid) for cid in creator_ids]}}).to_list(len(creator_ids))
+        creator_names = {str(u["_id"]): u.get("name", "Usuario") for u in users}
+    out = []
+    for e in expenses:
+        creator_id = e.get("created_by_user_id") or e.get("user_id")
+        out.append({
+            "id": str(e["_id"]), "name": e["name"], "amount": e["amount"],
+            "category_id": e["category_id"], "date": e["date"],
+            "note": e.get("note"), "is_ai_categorized": e.get("is_ai_categorized", False),
+            "group_id": e.get("group_id"),
+            "created_by_user_id": creator_id,
+            "created_by_name": creator_names.get(creator_id) if group_id else None,
+            "is_mine": creator_id == current_user["id"],
+        })
+    return out
 
 @expense_router.post("")
 async def create_expense(data: ExpenseCreate, current_user: Dict = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
     expense_date = data.date or now.isoformat()
-    doc = {"user_id": current_user["id"], "name": data.name, "amount": data.amount,
-           "category_id": data.category_id, "date": expense_date,
-           "note": data.note, "is_ai_categorized": data.is_ai_categorized, "created_at": now.isoformat()}
+    # Si se envía group_id, validar permisos de escritura
+    if data.group_id:
+        await require_group_access(current_user["id"], data.group_id, write=True)
+    doc = {
+        "user_id": current_user["id"],
+        "created_by_user_id": current_user["id"],
+        "group_id": data.group_id,
+        "name": data.name, "amount": data.amount,
+        "category_id": data.category_id, "date": expense_date,
+        "note": data.note, "is_ai_categorized": data.is_ai_categorized,
+        "created_at": now.isoformat()
+    }
     result = await db.expenses.insert_one(doc)
     doc["id"] = str(result.inserted_id)
     doc.pop("_id", None)
     doc.pop("user_id", None)
-    # Disparar notificación si llega a 80% o 100% del presupuesto
-    try:
-        d = datetime.fromisoformat(expense_date.replace("Z", "+00:00")) if isinstance(expense_date, str) else now
-        notif = await check_budget_and_notify(current_user["id"], data.category_id, d.month, d.year)
-        if notif:
-            doc["_notification"] = notif
-    except Exception as e:
-        logger.warning(f"check_budget_and_notify falló: {e}")
+    # Notificación de presupuesto solo en modo personal
+    if not data.group_id:
+        try:
+            d = datetime.fromisoformat(expense_date.replace("Z", "+00:00")) if isinstance(expense_date, str) else now
+            notif = await check_budget_and_notify(current_user["id"], data.category_id, d.month, d.year)
+            if notif:
+                doc["_notification"] = notif
+        except Exception as e:
+            logger.warning(f"check_budget_and_notify falló: {e}")
     return doc
 
 @expense_router.put("/{expense_id}")
 async def update_expense(expense_id: str, data: Dict = Body(...), current_user: Dict = Depends(get_current_user)):
+    # Buscar el gasto y verificar permisos
+    exp = await db.expenses.find_one({"_id": ObjectId(expense_id)})
+    if not exp:
+        raise HTTPException(404, "Gasto no encontrado")
+    if exp.get("group_id"):
+        await require_group_access(current_user["id"], exp["group_id"], write=True)
+    elif exp.get("user_id") != current_user["id"]:
+        raise HTTPException(403, "No tienes permisos sobre este gasto")
     update = {k: v for k, v in data.items() if k in {"name", "amount", "category_id", "date", "note"}}
-    await db.expenses.update_one({"_id": ObjectId(expense_id), "user_id": current_user["id"]}, {"$set": update})
-    # Reverificar presupuesto
+    await db.expenses.update_one({"_id": ObjectId(expense_id)}, {"$set": update})
     if "category_id" in update or "amount" in update or "date" in update:
-        exp = await db.expenses.find_one({"_id": ObjectId(expense_id), "user_id": current_user["id"]})
-        if exp:
+        exp2 = await db.expenses.find_one({"_id": ObjectId(expense_id)})
+        if exp2 and not exp2.get("group_id"):
             try:
-                d_str = exp.get("date") or datetime.now(timezone.utc).isoformat()
+                d_str = exp2.get("date") or datetime.now(timezone.utc).isoformat()
                 d = datetime.fromisoformat(d_str.replace("Z", "+00:00")) if isinstance(d_str, str) else datetime.now(timezone.utc)
-                await check_budget_and_notify(current_user["id"], exp["category_id"], d.month, d.year)
+                await check_budget_and_notify(current_user["id"], exp2["category_id"], d.month, d.year)
             except Exception as e:
                 logger.warning(f"check_budget_and_notify (update) falló: {e}")
     return {"message": "Updated"}
 
 @expense_router.delete("/{expense_id}")
 async def delete_expense(expense_id: str, current_user: Dict = Depends(get_current_user)):
-    await db.expenses.delete_one({"_id": ObjectId(expense_id), "user_id": current_user["id"]})
+    exp = await db.expenses.find_one({"_id": ObjectId(expense_id)})
+    if not exp:
+        raise HTTPException(404, "Gasto no encontrado")
+    if exp.get("group_id"):
+        # Editores y admins del grupo pueden eliminar
+        await require_group_access(current_user["id"], exp["group_id"], write=True)
+    elif exp.get("user_id") != current_user["id"]:
+        raise HTTPException(403, "No tienes permisos")
+    await db.expenses.delete_one({"_id": ObjectId(expense_id)})
     return {"message": "Deleted"}
 
 # ====== GOALS ======
@@ -1032,6 +1127,196 @@ async def _notify_recurring_alert(user_id: str, payment: Dict, available_after: 
     })
 
 
+# ====== SHARED GROUPS ======
+
+groups_router = APIRouter(prefix="/groups")
+
+
+async def _group_with_members(group: Dict, current_user_id: str) -> Dict:
+    members = await db.group_members.find({"group_id": str(group["_id"]), "status": "active"}).to_list(50)
+    member_user_ids = [m["user_id"] for m in members]
+    users = await db.users.find({"_id": {"$in": [ObjectId(uid) for uid in member_user_ids]}}).to_list(50)
+    users_map = {str(u["_id"]): u for u in users}
+    members_out = []
+    my_role = None
+    for m in members:
+        u = users_map.get(m["user_id"])
+        members_out.append({
+            "user_id": m["user_id"],
+            "name": (u or {}).get("name", "Usuario"),
+            "email": (u or {}).get("email", ""),
+            "role": m["role"],
+            "joined_at": m.get("joined_at"),
+            "is_owner": m["user_id"] == group["owner_id"],
+        })
+        if m["user_id"] == current_user_id:
+            my_role = m["role"]
+    return {
+        "id": str(group["_id"]),
+        "name": group["name"],
+        "description": group.get("description"),
+        "owner_id": group["owner_id"],
+        "invite_code": group.get("invite_code"),
+        "created_at": group.get("created_at"),
+        "members": members_out,
+        "members_count": len(members_out),
+        "my_role": my_role,
+        "is_owner": group["owner_id"] == current_user_id,
+    }
+
+
+@groups_router.post("")
+async def create_group(data: GroupCreate, current_user: Dict = Depends(get_current_user)):
+    if not data.name.strip():
+        raise HTTPException(400, "Nombre requerido")
+    now = datetime.now(timezone.utc).isoformat()
+    # Generar código único
+    invite_code = gen_invite_code()
+    while await db.shared_groups.find_one({"invite_code": invite_code}):
+        invite_code = gen_invite_code()
+    doc = {
+        "name": data.name.strip(),
+        "description": (data.description or "").strip() or None,
+        "owner_id": current_user["id"],
+        "invite_code": invite_code,
+        "created_at": now,
+    }
+    res = await db.shared_groups.insert_one(doc)
+    gid = str(res.inserted_id)
+    await db.group_members.insert_one({
+        "group_id": gid, "user_id": current_user["id"],
+        "role": "admin", "status": "active", "joined_at": now,
+    })
+    group = await db.shared_groups.find_one({"_id": res.inserted_id})
+    return await _group_with_members(group, current_user["id"])
+
+
+@groups_router.get("")
+async def list_my_groups(current_user: Dict = Depends(get_current_user)):
+    memberships = await db.group_members.find({"user_id": current_user["id"], "status": "active"}).to_list(50)
+    if not memberships:
+        return []
+    group_ids = [ObjectId(m["group_id"]) for m in memberships]
+    groups = await db.shared_groups.find({"_id": {"$in": group_ids}}).to_list(50)
+    out = []
+    for g in groups:
+        out.append(await _group_with_members(g, current_user["id"]))
+    return out
+
+
+@groups_router.get("/{group_id}")
+async def get_group(group_id: str, current_user: Dict = Depends(get_current_user)):
+    role = await get_user_role_in_group(current_user["id"], group_id)
+    if not role:
+        raise HTTPException(403, "No tienes acceso a este grupo")
+    group = await db.shared_groups.find_one({"_id": ObjectId(group_id)})
+    if not group:
+        raise HTTPException(404, "Grupo no encontrado")
+    return await _group_with_members(group, current_user["id"])
+
+
+@groups_router.put("/{group_id}")
+async def update_group(group_id: str, data: GroupUpdate, current_user: Dict = Depends(get_current_user)):
+    role = await get_user_role_in_group(current_user["id"], group_id)
+    if role != "admin":
+        raise HTTPException(403, "Solo administradores pueden editar el grupo")
+    update = {k: v for k, v in data.model_dump(exclude_none=True).items()}
+    if update:
+        await db.shared_groups.update_one({"_id": ObjectId(group_id)}, {"$set": update})
+    return {"message": "ok"}
+
+
+@groups_router.delete("/{group_id}")
+async def delete_group(group_id: str, current_user: Dict = Depends(get_current_user)):
+    group = await db.shared_groups.find_one({"_id": ObjectId(group_id)})
+    if not group:
+        raise HTTPException(404, "Grupo no encontrado")
+    if group["owner_id"] != current_user["id"]:
+        raise HTTPException(403, "Solo el dueño puede eliminar el grupo")
+    # Eliminar grupo, miembros y datos asociados (gastos/presupuestos/metas con group_id)
+    await db.shared_groups.delete_one({"_id": ObjectId(group_id)})
+    await db.group_members.delete_many({"group_id": group_id})
+    await db.expenses.delete_many({"group_id": group_id})
+    await db.budget_categories.delete_many({"group_id": group_id})
+    await db.goals.delete_many({"group_id": group_id})
+    return {"message": "Grupo eliminado"}
+
+
+@groups_router.post("/{group_id}/regenerate-code")
+async def regenerate_invite_code(group_id: str, current_user: Dict = Depends(get_current_user)):
+    role = await get_user_role_in_group(current_user["id"], group_id)
+    if role != "admin":
+        raise HTTPException(403, "Solo administradores")
+    new_code = gen_invite_code()
+    while await db.shared_groups.find_one({"invite_code": new_code}):
+        new_code = gen_invite_code()
+    await db.shared_groups.update_one({"_id": ObjectId(group_id)}, {"$set": {"invite_code": new_code}})
+    return {"invite_code": new_code}
+
+
+@groups_router.post("/join")
+async def join_group(data: GroupJoin, current_user: Dict = Depends(get_current_user)):
+    code = data.invite_code.strip().upper()
+    if not code:
+        raise HTTPException(400, "Código requerido")
+    group = await db.shared_groups.find_one({"invite_code": code})
+    if not group:
+        raise HTTPException(404, "Código inválido o expirado")
+    gid = str(group["_id"])
+    existing = await db.group_members.find_one({"group_id": gid, "user_id": current_user["id"]})
+    if existing and existing.get("status") == "active":
+        raise HTTPException(400, "Ya eres miembro de este grupo")
+    now = datetime.now(timezone.utc).isoformat()
+    if existing:
+        await db.group_members.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {"role": "viewer", "status": "active", "joined_at": now}}
+        )
+    else:
+        await db.group_members.insert_one({
+            "group_id": gid, "user_id": current_user["id"],
+            "role": "viewer", "status": "active", "joined_at": now,
+        })
+    return await _group_with_members(group, current_user["id"])
+
+
+@groups_router.put("/{group_id}/members/{user_id}")
+async def update_member_role(group_id: str, user_id: str, data: GroupRoleUpdate,
+                              current_user: Dict = Depends(get_current_user)):
+    my_role = await get_user_role_in_group(current_user["id"], group_id)
+    if my_role != "admin":
+        raise HTTPException(403, "Solo administradores")
+    if data.role not in VALID_ROLES:
+        raise HTTPException(400, "Rol inválido")
+    group = await db.shared_groups.find_one({"_id": ObjectId(group_id)})
+    if not group:
+        raise HTTPException(404, "Grupo no encontrado")
+    if user_id == group["owner_id"] and data.role != "admin":
+        raise HTTPException(400, "El dueño debe ser admin")
+    res = await db.group_members.update_one(
+        {"group_id": group_id, "user_id": user_id, "status": "active"},
+        {"$set": {"role": data.role}}
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "Miembro no encontrado")
+    return {"message": "ok"}
+
+
+@groups_router.delete("/{group_id}/members/{user_id}")
+async def remove_member(group_id: str, user_id: str, current_user: Dict = Depends(get_current_user)):
+    my_role = await get_user_role_in_group(current_user["id"], group_id)
+    group = await db.shared_groups.find_one({"_id": ObjectId(group_id)})
+    if not group:
+        raise HTTPException(404, "Grupo no encontrado")
+    # Permitir auto-remoción O admin removiendo a otro
+    if user_id != current_user["id"] and my_role != "admin":
+        raise HTTPException(403, "No tienes permisos")
+    if user_id == group["owner_id"]:
+        raise HTTPException(400, "El dueño no puede salir del grupo. Elimínalo en su lugar.")
+    await db.group_members.delete_one({"group_id": group_id, "user_id": user_id})
+    return {"message": "Miembro removido"}
+
+
 # ====== REGISTER ROUTERS ======
 
 api_router.include_router(auth_router)
@@ -1043,6 +1328,7 @@ api_router.include_router(reports_router)
 api_router.include_router(ai_router)
 api_router.include_router(notif_router)
 api_router.include_router(calendar_router)
+api_router.include_router(groups_router)
 app.include_router(api_router)
 
 # ====== STARTUP ======
@@ -1057,6 +1343,9 @@ async def startup_event():
     await db.notifications.create_index([("user_id", 1), ("dedupe_key", 1)])
     await db.push_tokens.create_index([("user_id", 1), ("token", 1)], unique=True)
     await db.recurring_payments.create_index([("user_id", 1), ("active", 1)])
+    await db.shared_groups.create_index("invite_code", unique=True)
+    await db.group_members.create_index([("group_id", 1), ("user_id", 1)], unique=True)
+    await db.group_members.create_index([("user_id", 1), ("status", 1)])
 
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@finwise.com")
     admin_password = os.environ.get("ADMIN_PASSWORD", "Admin123!")

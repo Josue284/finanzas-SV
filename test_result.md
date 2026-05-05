@@ -222,6 +222,40 @@ backend:
 
           The previously CRITICAL gap is now resolved. Task is fully working — closing.
 
+  - task: "Cuentas compartidas (shared groups) + permisos en /expenses"
+    implemented: true
+    working: true
+    file: "/app/backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: |
+          Groups backend — 25/25 PASS against https://cashflow-insights-11.preview.emergentagent.com/api.
+          Test script: /app/groups_test.py (admin + bob+groups@finwise.com + carla+groups@finwise.com).
+
+          All review-brief scenarios verified:
+          1. POST /api/groups → 200 with id, 6-char invite_code, owner_id, 1 member as admin, my_role='admin', is_owner=True.
+          2. GET /api/groups → array with newly created group.
+          3. POST /api/groups/join (Bob) → 200, Bob added as 'viewer', members_count=2.
+          4. POST /api/groups/{id}/regenerate-code → 200, new 6-char code different from previous.
+          5. POST /api/groups/join with OLD code (tested with unrelated Carla to avoid "already member") → 404 "Código inválido o expirado".
+          6. PUT /api/groups/{id}/members/{userB_id} role='editor' → 200; role='owner_invalid' → 400 "Rol inválido".
+          7. PUT /api/groups/{id} description by admin → 200; same call by editor Bob → 403 "Solo administradores pueden editar el grupo".
+          8a. POST /api/expenses with group_id by editor Bob → 200.
+          8b. GET /api/expenses?group_id=... by admin → sees "Renta compartida" with is_mine=False and created_by_name="Bob Pérez".
+          8c. POST /api/expenses with group_id by unrelated Carla → 403 "No tienes acceso a este grupo".
+               Also: POST /api/expenses with FAKE ObjectId group_id (User A) → 403.
+          9. Demoted Bob to 'viewer' → POST /api/expenses with group_id by Bob → 403 "Solo administradores y editores pueden modificar".
+          10. DELETE /api/groups/{id}/members/{userB_id} → 200; GET /api/groups/{id} now shows members_count=1 and Bob absent.
+          11. DELETE /api/groups/{id}/members/{userA_id} (self as owner) → 400 "El dueño no puede salir del grupo. Elimínalo en su lugar."
+          12. Personal data isolation: POST /api/expenses (no group_id) → 200; GET /api/expenses (no group_id) returns only personal items, no items with group_id leaked.
+          13. DELETE /api/groups/{id} → 200; subsequent GET /api/groups/{id} → 403 (since Bob is already removed and group is gone, membership check blocks access).
+
+          Spanish error messages and role semantics all match the spec. No issues found.
+
   - task: "Recomendaciones IA en español + category_id en alertas"
     implemented: true
     working: true
@@ -328,3 +362,11 @@ agent_communication:
       - Dedup verified: a second expense within 24h did NOT create a duplicate over_budget notification for the same category — count remained at 1.
 
       Test script at /app/retest_notification.py. The previously CRITICAL bug is resolved. No further backend retesting required for this scenario.
+
+  - agent: "testing"
+    message: |
+      Shared Groups (cuentas compartidas) backend — 25/25 PASS.
+
+      Full coverage of the review brief: group creation, list, join by code, code regeneration (old code invalidated), role transitions (admin→editor→viewer, invalid role rejected), group edit permissions (admin vs editor→403 "Solo administradores pueden editar el grupo"), expenses with group_id (editor writes OK; admin sees peer's expense with is_mine=false and created_by_name="Bob Pérez"; unrelated user and fake ObjectId both return 403 "No tienes acceso a este grupo"), viewer-role write denial (403 "Solo administradores y editores pueden modificar"), member removal and visibility in GET /groups/{id}, owner safeguard (DELETE own owner-membership → 400 "El dueño no puede salir del grupo. Elimínalo en su lugar."), personal/group data isolation (GET /api/expenses without group_id excludes group items), and group deletion + 403 on subsequent GET.
+
+      All Spanish error messages verified. Test script at /app/groups_test.py. No issues found — ready to finish.
