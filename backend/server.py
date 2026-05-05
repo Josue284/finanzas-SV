@@ -881,7 +881,8 @@ async def create_recurring(data: RecurringPaymentCreate, current_user: Dict = De
     now = datetime.now(timezone.utc)
     doc = {"user_id": current_user["id"], **data.model_dump(), "created_at": now.isoformat()}
     if not doc.get("start_date"):
-        doc["start_date"] = now.isoformat()
+        # Normalizar a inicio del día para que el pago sea visible si se crea el mismo día
+        doc["start_date"] = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     result = await db.recurring_payments.insert_one(doc)
     doc["id"] = str(result.inserted_id)
     doc.pop("_id", None); doc.pop("user_id", None)
