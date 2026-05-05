@@ -577,19 +577,38 @@ async def get_expenses(month: Optional[int] = Query(None), year: Optional[int] =
 @expense_router.post("")
 async def create_expense(data: ExpenseCreate, current_user: Dict = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
+    expense_date = data.date or now.isoformat()
     doc = {"user_id": current_user["id"], "name": data.name, "amount": data.amount,
-           "category_id": data.category_id, "date": data.date or now.isoformat(),
+           "category_id": data.category_id, "date": expense_date,
            "note": data.note, "is_ai_categorized": data.is_ai_categorized, "created_at": now.isoformat()}
     result = await db.expenses.insert_one(doc)
     doc["id"] = str(result.inserted_id)
     doc.pop("_id", None)
     doc.pop("user_id", None)
+    # Disparar notificación si llega a 80% o 100% del presupuesto
+    try:
+        d = datetime.fromisoformat(expense_date.replace("Z", "+00:00")) if isinstance(expense_date, str) else now
+        notif = await check_budget_and_notify(current_user["id"], data.category_id, d.month, d.year)
+        if notif:
+            doc["_notification"] = notif
+    except Exception as e:
+        logger.warning(f"check_budget_and_notify falló: {e}")
     return doc
 
 @expense_router.put("/{expense_id}")
 async def update_expense(expense_id: str, data: Dict = Body(...), current_user: Dict = Depends(get_current_user)):
     update = {k: v for k, v in data.items() if k in {"name", "amount", "category_id", "date", "note"}}
     await db.expenses.update_one({"_id": ObjectId(expense_id), "user_id": current_user["id"]}, {"$set": update})
+    # Reverificar presupuesto
+    if "category_id" in update or "amount" in update or "date" in update:
+        exp = await db.expenses.find_one({"_id": ObjectId(expense_id), "user_id": current_user["id"]})
+        if exp:
+            try:
+                d_str = exp.get("date") or datetime.now(timezone.utc).isoformat()
+                d = datetime.fromisoformat(d_str.replace("Z", "+00:00")) if isinstance(d_str, str) else datetime.now(timezone.utc)
+                await check_budget_and_notify(current_user["id"], exp["category_id"], d.month, d.year)
+            except Exception as e:
+                logger.warning(f"check_budget_and_notify (update) falló: {e}")
     return {"message": "Updated"}
 
 @expense_router.delete("/{expense_id}")

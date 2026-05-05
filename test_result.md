@@ -110,11 +110,11 @@ user_problem_statement: |
 backend:
   - task: "Validación presupuesto vs ingreso + endpoints de notificaciones"
     implemented: true
-    working: false
+    working: true
     file: "/app/backend/server.py"
-    stuck_count: 1
+    stuck_count: 0
     priority: "high"
-    needs_retesting: true
+    needs_retesting: false
     status_history:
       - working: "NA"
         agent: "main"
@@ -153,6 +153,26 @@ backend:
           2. Initial GET /api/budget/categories for the admin user returned []. Reason: `startup_event` only seeds budget_categories at user-creation time using `now.month/now.year`. Because admin@finwise.com was created in a previous month, no categories exist for the current month (May 2026 in tests). The review brief claims "admin has 5 default categories totaling ~5000, available close to 0" — that is NOT what the API returns; it shows budgeted=0, available=5000 until the user creates current-month categories. Either (a) seed should also re-create/copy categories for the current month on each startup, or (b) the brief assumption needs to be relaxed. Functionally the validation logic still works, but the precondition assumed by the review is not met.
 
           Recommended fix: in `create_expense` (and `update_expense`) compute month/year from the expense `date` and call `await check_budget_and_notify(current_user["id"], data.category_id, m, y)` after inserting/updating. Optionally fire-and-forget via asyncio.create_task to keep latency low.
+      - working: true
+        agent: "testing"
+        comment: |
+          RETEST PASS — POST /api/expenses now triggers budget notifications correctly.
+
+          Scenario executed against https://cashflow-insights-11.preview.emergentagent.com/api with admin@finwise.com:
+          1. Login OK.
+          2. GET /api/budget/categories?month=5&year=2026 → 0 results, so created food/Alimentación budget with limit=100.
+          3. POST /api/expenses with amount=150 (1.5x limit) → 200 OK, expense created.
+          4. GET /api/notifications → 1 new notification:
+             - type="over_budget"
+             - title="Presupuesto excedido: Alimentación" (Spanish ✅)
+             - message="Has superado el límite de $100 en Alimentación (150%)" (Spanish ✅)
+             - data.category_id="food" matches the budget category ✅
+          5. Dedup check: posted second expense (same category, within 24h) → matching notifications count for category "food" remained at 1 (no duplicate over_budget notification created for same type + category within 24h) ✅
+
+          Test script: /app/retest_notification.py
+          Backend logs confirm the flow: POST /api/expenses triggers internal call to check_budget_and_notify which writes the notification document.
+
+          The previously CRITICAL gap is now resolved. Task is fully working — closing.
 
   - task: "Recomendaciones IA en español + category_id en alertas"
     implemented: true
@@ -214,8 +234,7 @@ metadata:
   run_ui: false
 
 test_plan:
-  current_focus:
-    - "Validación presupuesto vs ingreso + endpoints de notificaciones"
+  current_focus: []
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -234,3 +253,18 @@ agent_communication:
       Minor (not blocking): Admin user's seeded budget_categories live in the month admin was originally created. Subsequent months show empty `/api/budget/categories` until user creates new ones. Review brief assumed admin already has ~5000 in current-month budgets, which is not the case. Either auto-roll seed categories into the current month or relax the assumption.
 
       Validations on POST/PUT (limit ≤ 0, exceeds income), Spanish error text, /summary, /recalculate (factor + post-state equals income), /notifications GET/read/read-all/register-push, and 401 on all endpoints without token are all working correctly.
+  - agent: "testing"
+    message: |
+      RETEST round 2 — focused on the single previously-failing scenario.
+
+      ✅ PASS: POST /api/expenses now triggers budget notifications correctly.
+      - Created food/Alimentación budget (limit=100) for current month (5/2026)
+      - Posted expense amount=150 (1.5x limit, 150% of limit)
+      - GET /api/notifications returned a new notification:
+          type=over_budget
+          title="Presupuesto excedido: Alimentación" (Spanish ✅)
+          message="Has superado el límite de $100 en Alimentación (150%)" (Spanish ✅)
+          data.category_id="food" matches ✅
+      - Dedup verified: a second expense within 24h did NOT create a duplicate over_budget notification for the same category — count remained at 1.
+
+      Test script at /app/retest_notification.py. The previously CRITICAL bug is resolved. No further backend retesting required for this scenario.
