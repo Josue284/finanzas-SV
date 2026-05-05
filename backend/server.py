@@ -375,11 +375,44 @@ def month_range(y: int, m: int):
     ey, em = (y + 1, 1) if m == 12 else (y, m + 1)
     return start, datetime(ey, em, 1, tzinfo=timezone.utc).isoformat()
 
+
+async def get_user_income(user_id: str) -> float:
+    user = await db.users.find_one({"_id": ObjectId(user_id)})
+    return float(user.get("monthly_income", 0) or 0) if user else 0
+
+
+async def total_budgeted(user_id: str, month: int, year: int, exclude_id: Optional[str] = None) -> float:
+    query = {"user_id": user_id, "month": month, "year": year}
+    if exclude_id:
+        query["_id"] = {"$ne": ObjectId(exclude_id)}
+    cats = await db.budget_categories.find(query).to_list(200)
+    return sum(float(c.get("limit", 0) or 0) for c in cats)
+
+
+@budget_router.get("/summary")
+async def get_budget_summary(month: Optional[int] = Query(None), year: Optional[int] = Query(None),
+                             current_user: Dict = Depends(get_current_user)):
+    """Resumen del presupuesto: ingreso, presupuestado, disponible."""
+    now = datetime.now(timezone.utc)
+    m, y = month or now.month, year or now.year
+    income = await get_user_income(current_user["id"])
+    budgeted = await total_budgeted(current_user["id"], m, y)
+    return {
+        "monthly_income": round(income, 2),
+        "total_budgeted": round(budgeted, 2),
+        "available": round(max(income - budgeted, 0), 2),
+        "is_exceeded": budgeted > income,
+        "budgeted_percentage": round((budgeted / income * 100) if income > 0 else 0, 1),
+        "month": m, "year": y,
+    }
+
+
 @budget_router.get("/categories")
 async def get_budget_categories(month: Optional[int] = Query(None), year: Optional[int] = Query(None), current_user: Dict = Depends(get_current_user)):
     now = datetime.now(timezone.utc)
     m, y = month or now.month, year or now.year
     start, end = month_range(y, m)
+    income = await get_user_income(current_user["id"])
     cats = await db.budget_categories.find({"user_id": current_user["id"], "month": m, "year": y}).to_list(100)
     result = []
     for cat in cats:
@@ -388,36 +421,139 @@ async def get_budget_categories(month: Optional[int] = Query(None), year: Option
             {"$group": {"_id": None, "total": {"$sum": "$amount"}}}
         ]).to_list(1)
         spent = round(agg[0]["total"], 2) if agg else 0.0
-        limit = cat["limit"]
+        limit = float(cat["limit"])
         result.append({
             "id": str(cat["_id"]), "category_id": cat["category_id"], "name": cat["name"],
             "emoji": cat.get("emoji", "💰"), "color": cat.get("color", "#4338CA"),
             "limit": limit, "spent": spent,
+            "remaining": round(max(limit - spent, 0), 2),
             "percentage": round(spent / limit * 100, 1) if limit > 0 else 0,
+            "income_percentage": round((limit / income * 100) if income > 0 else 0, 1),
             "month": cat["month"], "year": cat["year"]
         })
     return result
 
+
 @budget_router.post("/categories")
 async def create_budget_category(data: BudgetCategoryCreate, current_user: Dict = Depends(get_current_user)):
+    income = await get_user_income(current_user["id"])
+    if income <= 0:
+        raise HTTPException(400, "Configura tu ingreso mensual antes de crear presupuestos")
+    if data.limit <= 0:
+        raise HTTPException(400, "El límite debe ser mayor a 0")
     if await db.budget_categories.find_one({"user_id": current_user["id"], "category_id": data.category_id, "month": data.month, "year": data.year}):
-        raise HTTPException(400, "Category already exists for this month")
+        raise HTTPException(400, "Ya existe un presupuesto para esta categoría este mes")
+    current_total = await total_budgeted(current_user["id"], data.month, data.year)
+    new_total = current_total + float(data.limit)
+    if new_total > income:
+        excess = new_total - income
+        raise HTTPException(400, f"Excede tu ingreso por ${excess:,.2f}. Disponible: ${income - current_total:,.2f}")
     doc = {"user_id": current_user["id"], **data.model_dump(), "created_at": datetime.now(timezone.utc).isoformat()}
     result = await db.budget_categories.insert_one(doc)
     doc["id"] = str(result.inserted_id)
     doc.pop("_id", None)
     return doc
 
+
 @budget_router.put("/categories/{cat_id}")
 async def update_budget_category(cat_id: str, data: Dict = Body(...), current_user: Dict = Depends(get_current_user)):
     update = {k: v for k, v in data.items() if k in {"limit", "name", "emoji", "color"}}
+    if "limit" in update:
+        new_limit = float(update["limit"])
+        if new_limit <= 0:
+            raise HTTPException(400, "El límite debe ser mayor a 0")
+        cat = await db.budget_categories.find_one({"_id": ObjectId(cat_id), "user_id": current_user["id"]})
+        if not cat:
+            raise HTTPException(404, "Categoría no encontrada")
+        income = await get_user_income(current_user["id"])
+        other_total = await total_budgeted(current_user["id"], cat["month"], cat["year"], exclude_id=cat_id)
+        new_total = other_total + new_limit
+        if new_total > income:
+            excess = new_total - income
+            raise HTTPException(400, f"Excede tu ingreso por ${excess:,.2f}. Disponible: ${income - other_total:,.2f}")
     await db.budget_categories.update_one({"_id": ObjectId(cat_id), "user_id": current_user["id"]}, {"$set": update})
     return {"message": "Updated"}
+
 
 @budget_router.delete("/categories/{cat_id}")
 async def delete_budget_category(cat_id: str, current_user: Dict = Depends(get_current_user)):
     await db.budget_categories.delete_one({"_id": ObjectId(cat_id), "user_id": current_user["id"]})
     return {"message": "Deleted"}
+
+
+@budget_router.post("/recalculate")
+async def recalculate_budget(data: Dict = Body(...), current_user: Dict = Depends(get_current_user)):
+    """Reescala todos los presupuestos del mes proporcionalmente al nuevo ingreso.
+    body: { month?, year?, target_income? } — si no se envía target_income usa el actual del usuario.
+    """
+    now = datetime.now(timezone.utc)
+    m = int(data.get("month") or now.month)
+    y = int(data.get("year") or now.year)
+    target_income = float(data.get("target_income") or await get_user_income(current_user["id"]))
+    if target_income <= 0:
+        raise HTTPException(400, "Ingreso inválido")
+    cats = await db.budget_categories.find({"user_id": current_user["id"], "month": m, "year": y}).to_list(200)
+    if not cats:
+        return {"message": "Sin categorías a recalcular", "updated": 0}
+    current_total = sum(float(c.get("limit", 0) or 0) for c in cats)
+    if current_total <= 0:
+        return {"updated": 0}
+    factor = target_income / current_total
+    # Solo escalamos si total excede o si user pidió ajustar (factor != 1)
+    updated = 0
+    for c in cats:
+        new_limit = round(float(c["limit"]) * factor, 2)
+        await db.budget_categories.update_one({"_id": c["_id"]}, {"$set": {"limit": new_limit}})
+        updated += 1
+    return {"message": f"Recalculado {updated} categorías", "updated": updated, "factor": round(factor, 4)}
+
+
+# ====== NOTIFICATIONS ROUTES ======
+
+notif_router = APIRouter(prefix="/notifications")
+
+
+@notif_router.get("")
+async def list_notifications(unread_only: bool = Query(False), limit: int = Query(50),
+                             current_user: Dict = Depends(get_current_user)):
+    query = {"user_id": current_user["id"]}
+    if unread_only:
+        query["read"] = False
+    cursor = db.notifications.find(query).sort("created_at", -1).limit(limit)
+    docs = await cursor.to_list(limit)
+    out = []
+    for d in docs:
+        d["id"] = str(d.pop("_id"))
+        d.pop("user_id", None)
+        out.append(d)
+    return out
+
+
+@notif_router.post("/{notif_id}/read")
+async def mark_notification_read(notif_id: str, current_user: Dict = Depends(get_current_user)):
+    await db.notifications.update_one({"_id": ObjectId(notif_id), "user_id": current_user["id"]}, {"$set": {"read": True}})
+    return {"message": "ok"}
+
+
+@notif_router.post("/read-all")
+async def mark_all_read(current_user: Dict = Depends(get_current_user)):
+    await db.notifications.update_many({"user_id": current_user["id"], "read": False}, {"$set": {"read": True}})
+    return {"message": "ok"}
+
+
+@notif_router.post("/register-push")
+async def register_push_token(data: Dict = Body(...), current_user: Dict = Depends(get_current_user)):
+    token = (data.get("token") or "").strip()
+    platform = data.get("platform") or "unknown"
+    if not token:
+        raise HTTPException(400, "Token requerido")
+    await db.push_tokens.update_one(
+        {"user_id": current_user["id"], "token": token},
+        {"$set": {"user_id": current_user["id"], "token": token, "platform": platform,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True
+    )
+    return {"message": "ok"}
 
 # ====== EXPENSES ======
 
@@ -593,6 +729,7 @@ api_router.include_router(expense_router)
 api_router.include_router(goal_router)
 api_router.include_router(reports_router)
 api_router.include_router(ai_router)
+api_router.include_router(notif_router)
 app.include_router(api_router)
 
 # ====== STARTUP ======
@@ -603,6 +740,8 @@ async def startup_event():
     await db.expenses.create_index([("user_id", 1), ("date", -1)])
     await db.budget_categories.create_index([("user_id", 1), ("month", 1), ("year", 1)])
     await db.goals.create_index([("user_id", 1)])
+    await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
+    await db.push_tokens.create_index([("user_id", 1), ("token", 1)], unique=True)
 
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@finwise.com")
     admin_password = os.environ.get("ADMIN_PASSWORD", "Admin123!")

@@ -108,6 +108,52 @@ user_problem_statement: |
   UI moderna, minimalista, responsive y 100% en español.
 
 backend:
+  - task: "Validación presupuesto vs ingreso + endpoints de notificaciones"
+    implemented: true
+    working: false
+    file: "/app/backend/server.py"
+    stuck_count: 1
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: |
+          Cambios críticos en presupuesto y notificaciones:
+          1. POST /api/budget/categories — valida que limit > 0 y que (total_budgeted_actual + nuevo_limit) <= monthly_income; si no, devuelve 400 con monto excedido + disponible.
+          2. PUT /api/budget/categories/{id} — misma validación excluyendo la categoría que se edita.
+          3. GET /api/budget/summary — nuevo endpoint que devuelve { monthly_income, total_budgeted, available, is_exceeded, budgeted_percentage }.
+          4. GET /api/budget/categories — ahora devuelve `remaining` y `income_percentage` por categoría.
+          5. POST /api/budget/recalculate — body { month?, year?, target_income? } — escala proporcionalmente todos los presupuestos del mes para que sumen target_income.
+          6. NUEVO router /api/notifications:
+             - GET /api/notifications?unread_only=&limit= — lista
+             - POST /api/notifications/{id}/read — marcar leída
+             - POST /api/notifications/read-all — todas leídas
+             - POST /api/notifications/register-push — guarda token push (upsert por user+token)
+          7. Índices nuevos: notifications.user_id+created_at, push_tokens.user_id+token (unique).
+          - check_budget_and_notify ya existía y crea notificaciones a 80% y 100% (1 por día por tipo) — verificar que sigue funcionando.
+      - working: false
+        agent: "testing"
+        comment: |
+          Ran /app/backend_test.py against the public preview URL. 21/23 PASS, 2 FAIL — one is critical.
+
+          PASSED:
+          • Auth enforcement: every target endpoint (budget/summary, budget/categories GET+POST, budget/categories/{id} PUT, budget/recalculate, notifications GET/POST/{id}/read, /read-all, /register-push, /expenses POST) returns 401 without Bearer token.
+          • GET /api/budget/summary returns all required keys (monthly_income, total_budgeted, available, is_exceeded, budgeted_percentage, month, year).
+          • GET /api/budget/categories items include `remaining` and `income_percentage` (verified after creating a current-month category — see issue 2 below).
+          • POST /api/budget/categories: limit > income → 400 with Spanish detail "Excede tu ingreso por $1,000.00. Disponible: $5,000.00". limit ≤ 0 → 400 "El límite debe ser mayor a 0". limit within available → 200/201.
+          • PUT /api/budget/categories/{id}: excessive limit → 400 same Spanish format; valid limit → 200; limit ≤ 0 → 400.
+          • POST /api/budget/recalculate returns {message, updated, factor}; subsequent GET /api/budget/summary shows total_budgeted == monthly_income (5000.0 == 5000.0).
+          • GET /api/notifications and ?unread_only=true return arrays.
+          • POST /api/notifications/register-push with ExponentPushToken[xxx] + ios → 200 ok.
+          • POST /api/notifications/{id}/read marks read=true; POST /api/notifications/read-all leaves zero unread.
+
+          FAILURES:
+          1. CRITICAL — POST /api/expenses does NOT trigger budget notifications. Created an expense with amount = 2×limit + 100 against an existing current-month budget, then GET /api/notifications still returned 0 over_budget/budget_warning notifications. Root cause: `check_budget_and_notify(...)` is defined in server.py (lines 215-253) but is never called from `create_expense` (line 577). The function needs to be awaited inside POST /expenses (and probably PUT /expenses) after the insert. Without this call no notifications ever get generated automatically — the only way a row appears in `db.notifications` today is through a manual insert.
+          2. Initial GET /api/budget/categories for the admin user returned []. Reason: `startup_event` only seeds budget_categories at user-creation time using `now.month/now.year`. Because admin@finwise.com was created in a previous month, no categories exist for the current month (May 2026 in tests). The review brief claims "admin has 5 default categories totaling ~5000, available close to 0" — that is NOT what the API returns; it shows budgeted=0, available=5000 until the user creates current-month categories. Either (a) seed should also re-create/copy categories for the current month on each startup, or (b) the brief assumption needs to be relaxed. Functionally the validation logic still works, but the precondition assumed by the review is not met.
+
+          Recommended fix: in `create_expense` (and `update_expense`) compute month/year from the expense `date` and call `await check_budget_and_notify(current_user["id"], data.category_id, m, y)` after inserting/updating. Optionally fire-and-forget via asyncio.create_task to keep latency low.
+
   - task: "Recomendaciones IA en español + category_id en alertas"
     implemented: true
     working: true
@@ -169,7 +215,7 @@ metadata:
 
 test_plan:
   current_focus:
-    - "i18n español + responsive en TODAS las pantallas"
+    - "Validación presupuesto vs ingreso + endpoints de notificaciones"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -179,3 +225,12 @@ agent_communication:
     message: |
       i18n español + responsive aplicado en toda la app. Listo para validación del usuario.
       Próximo: implementar P0 notificaciones push de presupuesto, P1 calendario y P1 OCR de recibos.
+  - agent: "testing"
+    message: |
+      Backend round 1: 21/23 PASS. Two issues — one critical:
+
+      CRITICAL: POST /api/expenses never calls check_budget_and_notify(); creating an over-budget expense does NOT generate over_budget/budget_warning notifications. Fix: after `await db.expenses.insert_one(...)` in create_expense, derive month/year from the expense date and call `await check_budget_and_notify(current_user["id"], data.category_id, m, y)`. Same for update_expense.
+
+      Minor (not blocking): Admin user's seeded budget_categories live in the month admin was originally created. Subsequent months show empty `/api/budget/categories` until user creates new ones. Review brief assumed admin already has ~5000 in current-month budgets, which is not the case. Either auto-roll seed categories into the current month or relax the assumption.
+
+      Validations on POST/PUT (limit ≤ 0, exceeds income), Spanish error text, /summary, /recalculate (factor + post-state equals income), /notifications GET/read/read-all/register-push, and 401 on all endpoints without token are all working correctly.

@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
   ActivityIndicator, RefreshControl,
@@ -13,6 +13,7 @@ import { getCategoryById } from '../../constants/categories';
 import AddExpenseModal from '../../components/AddExpenseModal';
 import { useTranslation, getNombreMes } from '../../i18n';
 import { spacing, fontSize, maxContentWidth, touchTarget } from '../../utils/responsive';
+import { requestNotificationPermissions, registerPushTokenIfPossible, presentLocalNotification, setBadgeCount } from '../../utils/notifications';
 
 interface Overview {
   total_income: number;
@@ -30,6 +31,11 @@ interface Recommendation {
   type: 'warning' | 'tip' | 'success';
 }
 
+interface NotificationItem {
+  id: string; type: string; title: string; message: string;
+  emoji?: string; read: boolean; created_at: string;
+}
+
 export default function DashboardScreen() {
   const { theme } = useTheme();
   const { user, token } = useAuth();
@@ -40,15 +46,42 @@ export default function DashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const seenNotifIds = useRef<Set<string>>(new Set());
+  const isFirstLoad = useRef(true);
+
+  // Pide permisos al cargar el dashboard
+  useEffect(() => {
+    (async () => {
+      await requestNotificationPermissions();
+      await registerPushTokenIfPossible(token);
+    })();
+  }, [token]);
 
   const fetchData = async () => {
     try {
-      const [ov, recsData] = await Promise.all([
+      const [ov, recsData, notifs] = await Promise.all([
         apiRequest('/api/reports/overview', {}, token),
         apiRequest('/api/ai/recommendations', {}, token).catch(() => ({ recommendations: [] })),
+        apiRequest('/api/notifications?limit=20', {}, token).catch(() => []),
       ]);
       setOverview(ov);
       setRecs(recsData.recommendations || []);
+      const unreadList = (notifs as NotificationItem[]).filter((n) => !n.read);
+      setUnreadCount(unreadList.length);
+      setBadgeCount(unreadList.length);
+
+      // Disparar notificación local si hay nuevas (excepto en la primera carga)
+      if (!isFirstLoad.current) {
+        for (const n of unreadList) {
+          if (!seenNotifIds.current.has(n.id)) {
+            await presentLocalNotification(n.title, n.message, { id: n.id });
+          }
+        }
+      }
+      // Actualizar el set de IDs vistos
+      seenNotifIds.current = new Set(unreadList.map((n) => n.id));
+      isFirstLoad.current = false;
     } catch (e) {
       console.error('Dashboard fetch error:', e);
     } finally {
@@ -93,7 +126,15 @@ export default function DashboardScreen() {
             <Text style={s.greeting}>{greeting}, {user?.name?.split(' ')[0]} 👋</Text>
             <Text style={s.month}>{monthName}</Text>
           </View>
-          <TouchableOpacity testID="settings-btn" onPress={() => router.push('/settings')} style={s.settingsBtn}>
+          <TouchableOpacity testID="notifications-btn" onPress={() => router.push('/notifications')} style={s.headerBtn}>
+            <Ionicons name="notifications-outline" size={22} color={theme.text2} />
+            {unreadCount > 0 && (
+              <View style={s.badge}>
+                <Text style={s.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity testID="settings-btn" onPress={() => router.push('/settings')} style={[s.headerBtn, { marginLeft: 8 }]}>
             <Ionicons name="settings-outline" size={22} color={theme.text2} />
           </TouchableOpacity>
         </View>
@@ -242,6 +283,9 @@ const styles = (theme: any) =>
     greeting: { fontSize: fontSize.xl, fontWeight: '700', color: theme.text },
     month: { fontSize: fontSize.sm, color: theme.text2, marginTop: 2, textTransform: 'capitalize' },
     settingsBtn: { width: touchTarget, height: touchTarget, borderRadius: touchTarget / 2, backgroundColor: theme.card, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: theme.border },
+    headerBtn: { width: touchTarget, height: touchTarget, borderRadius: touchTarget / 2, backgroundColor: theme.card, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: theme.border, position: 'relative' },
+    badge: { position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: theme.negative, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: theme.bg },
+    badgeText: { color: '#fff', fontSize: 10, fontWeight: '800' },
     balanceCard: { marginHorizontal: spacing.horizontal, marginVertical: spacing.sm + 4, backgroundColor: theme.accent, borderRadius: 20, padding: spacing.lg },
     balanceLabel: { fontSize: fontSize.sm, color: theme.fabText + 'CC', fontWeight: '600', marginBottom: 4 },
     balanceAmount: { fontSize: fontSize.hero, fontWeight: '800', color: theme.fabText, marginBottom: spacing.md + 4 },
