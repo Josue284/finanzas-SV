@@ -134,6 +134,9 @@ export default function DashboardScreen() {
               </View>
             )}
           </TouchableOpacity>
+          <TouchableOpacity testID="calendar-btn" onPress={() => router.push('/calendar')} style={[s.headerBtn, { marginLeft: 8 }]}>
+            <Ionicons name="calendar-outline" size={22} color={theme.text2} />
+          </TouchableOpacity>
           <TouchableOpacity testID="settings-btn" onPress={() => router.push('/settings')} style={[s.headerBtn, { marginLeft: 8 }]}>
             <Ionicons name="settings-outline" size={22} color={theme.text2} />
           </TouchableOpacity>

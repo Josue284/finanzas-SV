@@ -129,9 +129,15 @@ class ProfileUpdate(BaseModel):
 class RecurringPaymentCreate(BaseModel):
     name: str
     amount: float
-    category_id: str
+    category_id: str = "other"
     frequency: str = "monthly"  # monthly, weekly, yearly
-    day_of_month: int = 1
+    day_of_month: int = 1       # para monthly/yearly (1-31)
+    day_of_week: int = 0        # para weekly (0=lunes, 6=domingo)
+    month: int = 1              # para yearly (1-12)
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    alert_days_before: int = 2
+    note: Optional[str] = None
     active: bool = True
 
 class RecurringPaymentUpdate(BaseModel):
@@ -140,6 +146,11 @@ class RecurringPaymentUpdate(BaseModel):
     category_id: Optional[str] = None
     frequency: Optional[str] = None
     day_of_month: Optional[int] = None
+    day_of_week: Optional[int] = None
+    month: Optional[int] = None
+    end_date: Optional[str] = None
+    alert_days_before: Optional[int] = None
+    note: Optional[str] = None
     active: Optional[bool] = None
 
 # ====== AI SERVICE ======
@@ -739,6 +750,287 @@ async def categorize(data: Dict = Body(...), current_user: Dict = Depends(get_cu
 async def get_recommendations(current_user: Dict = Depends(get_current_user)):
     return {"recommendations": await ai_get_recommendations(current_user["id"])}
 
+# ====== CALENDAR / RECURRING PAYMENTS ======
+
+calendar_router = APIRouter(prefix="/calendar")
+
+
+def _last_day_of_month(year: int, month: int) -> int:
+    if month == 12: return 31
+    next_first = datetime(year if month < 12 else year + 1, month + 1, 1)
+    return (next_first - timedelta(days=1)).day
+
+
+def get_payment_dates_in_month(rp: Dict, year: int, month: int) -> List[str]:
+    """Devuelve las fechas (YYYY-MM-DD) en las que se pagaría rp dentro de [year, month]."""
+    if not rp.get("active", True):
+        return []
+    freq = rp.get("frequency", "monthly")
+    start = rp.get("start_date")
+    end = rp.get("end_date")
+    try:
+        start_dt = datetime.fromisoformat(start.replace("Z", "+00:00")) if start else None
+    except Exception:
+        start_dt = None
+    try:
+        end_dt = datetime.fromisoformat(end.replace("Z", "+00:00")) if end else None
+    except Exception:
+        end_dt = None
+
+    last_day = _last_day_of_month(year, month)
+    dates: List[str] = []
+
+    def _normalize(dt: Optional[datetime]) -> Optional[datetime]:
+        if dt is None:
+            return None
+        return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+    start_dt = _normalize(start_dt)
+    end_dt = _normalize(end_dt)
+
+    if freq == "monthly":
+        day = max(1, min(int(rp.get("day_of_month", 1)), last_day))
+        d = datetime(year, month, day, tzinfo=timezone.utc)
+        if (not start_dt or d >= start_dt) and (not end_dt or d <= end_dt):
+            dates.append(d.strftime("%Y-%m-%d"))
+    elif freq == "yearly":
+        if int(rp.get("month", 1)) == month:
+            day = max(1, min(int(rp.get("day_of_month", 1)), last_day))
+            d = datetime(year, month, day, tzinfo=timezone.utc)
+            if (not start_dt or d >= start_dt) and (not end_dt or d <= end_dt):
+                dates.append(d.strftime("%Y-%m-%d"))
+    elif freq == "weekly":
+        target_dow = int(rp.get("day_of_week", 0))  # 0=lunes
+        first = datetime(year, month, 1, tzinfo=timezone.utc)
+        offset = (target_dow - first.weekday()) % 7
+        d = first + timedelta(days=offset)
+        while d.month == month:
+            if (not start_dt or d >= start_dt) and (not end_dt or d <= end_dt):
+                dates.append(d.strftime("%Y-%m-%d"))
+            d += timedelta(days=7)
+    return dates
+
+
+def get_next_due_date(rp: Dict, from_date: datetime) -> Optional[datetime]:
+    """Calcula la próxima fecha de pago a partir de from_date (incluyente)."""
+    if not rp.get("active", True):
+        return None
+    freq = rp.get("frequency", "monthly")
+    end = rp.get("end_date")
+    try:
+        end_dt = datetime.fromisoformat(end.replace("Z", "+00:00")) if end else None
+    except Exception:
+        end_dt = None
+
+    if freq == "monthly":
+        day = int(rp.get("day_of_month", 1))
+        y, m = from_date.year, from_date.month
+        last_day = _last_day_of_month(y, m)
+        d = datetime(y, m, min(day, last_day), tzinfo=timezone.utc)
+        if d < from_date:
+            ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+            ld = _last_day_of_month(ny, nm)
+            d = datetime(ny, nm, min(day, ld), tzinfo=timezone.utc)
+    elif freq == "yearly":
+        target_m = int(rp.get("month", 1))
+        day = int(rp.get("day_of_month", 1))
+        y = from_date.year
+        last_day = _last_day_of_month(y, target_m)
+        d = datetime(y, target_m, min(day, last_day), tzinfo=timezone.utc)
+        if d < from_date:
+            y += 1
+            last_day = _last_day_of_month(y, target_m)
+            d = datetime(y, target_m, min(day, last_day), tzinfo=timezone.utc)
+    elif freq == "weekly":
+        target_dow = int(rp.get("day_of_week", 0))
+        offset = (target_dow - from_date.weekday()) % 7
+        d = (from_date + timedelta(days=offset)).replace(hour=0, minute=0, second=0, microsecond=0)
+    else:
+        return None
+
+    if end_dt and d > end_dt:
+        return None
+    return d
+
+
+@calendar_router.get("/recurring")
+async def list_recurring(current_user: Dict = Depends(get_current_user)):
+    items = await db.recurring_payments.find({"user_id": current_user["id"]}).sort("created_at", -1).to_list(200)
+    return [{
+        "id": str(it["_id"]),
+        "name": it["name"], "amount": it["amount"],
+        "category_id": it.get("category_id", "other"),
+        "frequency": it.get("frequency", "monthly"),
+        "day_of_month": it.get("day_of_month", 1),
+        "day_of_week": it.get("day_of_week", 0),
+        "month": it.get("month", 1),
+        "start_date": it.get("start_date"),
+        "end_date": it.get("end_date"),
+        "alert_days_before": it.get("alert_days_before", 2),
+        "note": it.get("note"),
+        "active": it.get("active", True),
+    } for it in items]
+
+
+@calendar_router.post("/recurring")
+async def create_recurring(data: RecurringPaymentCreate, current_user: Dict = Depends(get_current_user)):
+    if data.amount <= 0:
+        raise HTTPException(400, "Monto debe ser mayor a 0")
+    if data.frequency not in {"monthly", "weekly", "yearly"}:
+        raise HTTPException(400, "Frecuencia inválida")
+    now = datetime.now(timezone.utc)
+    doc = {"user_id": current_user["id"], **data.model_dump(), "created_at": now.isoformat()}
+    if not doc.get("start_date"):
+        doc["start_date"] = now.isoformat()
+    result = await db.recurring_payments.insert_one(doc)
+    doc["id"] = str(result.inserted_id)
+    doc.pop("_id", None); doc.pop("user_id", None)
+    return doc
+
+
+@calendar_router.put("/recurring/{rp_id}")
+async def update_recurring(rp_id: str, data: RecurringPaymentUpdate, current_user: Dict = Depends(get_current_user)):
+    update = {k: v for k, v in data.model_dump(exclude_none=True).items()}
+    if not update:
+        return {"message": "ok"}
+    await db.recurring_payments.update_one({"_id": ObjectId(rp_id), "user_id": current_user["id"]}, {"$set": update})
+    return {"message": "Updated"}
+
+
+@calendar_router.delete("/recurring/{rp_id}")
+async def delete_recurring(rp_id: str, current_user: Dict = Depends(get_current_user)):
+    await db.recurring_payments.delete_one({"_id": ObjectId(rp_id), "user_id": current_user["id"]})
+    return {"message": "Deleted"}
+
+
+@calendar_router.get("/month")
+async def calendar_month(month: Optional[int] = Query(None), year: Optional[int] = Query(None),
+                          current_user: Dict = Depends(get_current_user)):
+    """Devuelve días del mes con sus pagos + total del mes + impacto en presupuesto."""
+    now = datetime.now(timezone.utc)
+    m, y = month or now.month, year or now.year
+    rps = await db.recurring_payments.find({"user_id": current_user["id"], "active": True}).to_list(200)
+    days_map: Dict[str, List[Dict]] = {}
+    total = 0.0
+    by_category: Dict[str, float] = {}
+    for rp in rps:
+        dates = get_payment_dates_in_month(rp, y, m)
+        for d in dates:
+            entry = {
+                "id": str(rp["_id"]),
+                "name": rp["name"],
+                "amount": rp["amount"],
+                "category_id": rp.get("category_id", "other"),
+                "frequency": rp.get("frequency", "monthly"),
+                "alert_days_before": rp.get("alert_days_before", 2),
+            }
+            days_map.setdefault(d, []).append(entry)
+            total += float(rp["amount"])
+            by_category[rp.get("category_id", "other")] = by_category.get(rp.get("category_id", "other"), 0) + float(rp["amount"])
+
+    income = await get_user_income(current_user["id"])
+    days = [{"date": k, "total": round(sum(p["amount"] for p in v), 2), "payments": v} for k, v in sorted(days_map.items())]
+    return {
+        "month": m, "year": y,
+        "total_recurring": round(total, 2),
+        "monthly_income": round(income, 2),
+        "remaining_after_recurring": round(max(income - total, 0), 2),
+        "is_critical": total > income,
+        "by_category": [{"category_id": k, "total": round(v, 2)} for k, v in sorted(by_category.items(), key=lambda x: -x[1])],
+        "days": days,
+    }
+
+
+@calendar_router.get("/upcoming")
+async def upcoming_payments(days: int = Query(30), current_user: Dict = Depends(get_current_user)):
+    """Próximos pagos en los siguientes `days` días + verifica saldo."""
+    now = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    horizon = now + timedelta(days=days)
+    rps = await db.recurring_payments.find({"user_id": current_user["id"], "active": True}).to_list(200)
+    out: List[Dict] = []
+    for rp in rps:
+        # Recorre próximas ocurrencias dentro del horizonte
+        d = get_next_due_date(rp, now)
+        guard = 0
+        while d and d <= horizon and guard < 60:
+            days_until = (d - now).days
+            out.append({
+                "id": str(rp["_id"]),
+                "name": rp["name"], "amount": rp["amount"],
+                "category_id": rp.get("category_id", "other"),
+                "frequency": rp.get("frequency", "monthly"),
+                "due_date": d.strftime("%Y-%m-%d"),
+                "days_until": days_until,
+                "alert_days_before": rp.get("alert_days_before", 2),
+                "should_alert": days_until <= rp.get("alert_days_before", 2),
+            })
+            # avanzar
+            if rp.get("frequency") == "weekly":
+                d = d + timedelta(days=7)
+            elif rp.get("frequency") == "monthly":
+                d = get_next_due_date(rp, d + timedelta(days=1))
+            else:  # yearly
+                break
+            guard += 1
+    out.sort(key=lambda x: x["due_date"])
+
+    # Verificar saldo: ingreso - gastado mes - pagos pendientes este mes
+    income = await get_user_income(current_user["id"])
+    start, end = month_range(now.year, now.month)
+    agg = await db.expenses.aggregate([
+        {"$match": {"user_id": current_user["id"], "date": {"$gte": start, "$lt": end}}},
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}}}
+    ]).to_list(1)
+    spent = float(agg[0]["total"]) if agg else 0.0
+    pending_this_month = sum(p["amount"] for p in out if p["due_date"][:7] == now.strftime("%Y-%m"))
+    available = income - spent - pending_this_month
+
+    # Disparar notificaciones para pagos en alerta (dedup por día)
+    for p in out:
+        if p["should_alert"] and p["days_until"] >= 0:
+            await _notify_recurring_alert(current_user["id"], p, available)
+
+    return {
+        "items": out,
+        "total_pending_this_month": round(pending_this_month, 2),
+        "monthly_income": round(income, 2),
+        "spent_this_month": round(spent, 2),
+        "available_after_pending": round(available, 2),
+        "balance_warning": available < 0,
+    }
+
+
+async def _notify_recurring_alert(user_id: str, payment: Dict, available_after: float):
+    """Crea notificación pre-pago si no existe en últimas 24h."""
+    now = datetime.now(timezone.utc)
+    # ID único por día y pago
+    notif_key = f"recurring_due_{payment['id']}_{payment['due_date']}"
+    existing = await db.notifications.find_one({
+        "user_id": user_id, "dedupe_key": notif_key,
+        "created_at": {"$gte": (now - timedelta(hours=24)).isoformat()},
+    })
+    if existing:
+        return
+    days_until = payment["days_until"]
+    when_text = "hoy" if days_until == 0 else f"en {days_until} día{'s' if days_until > 1 else ''}"
+    insufficient = available_after < payment["amount"]
+    if insufficient:
+        title = f"Saldo insuficiente: {payment['name']}"
+        msg = f"Pago de ${payment['amount']:.0f} {when_text}. Disponible: ${max(available_after,0):.0f}"
+        ntype = "balance_warning"
+    else:
+        title = f"Pago próximo: {payment['name']}"
+        msg = f"Se debita ${payment['amount']:.0f} {when_text}"
+        ntype = "recurring_due"
+    await db.notifications.insert_one({
+        "user_id": user_id, "type": ntype, "title": title, "message": msg,
+        "category_id": payment.get("category_id"),
+        "emoji": "⚠️" if insufficient else "📅",
+        "dedupe_key": notif_key,
+        "read": False, "created_at": now.isoformat(),
+    })
+
+
 # ====== REGISTER ROUTERS ======
 
 api_router.include_router(auth_router)
@@ -749,6 +1041,7 @@ api_router.include_router(goal_router)
 api_router.include_router(reports_router)
 api_router.include_router(ai_router)
 api_router.include_router(notif_router)
+api_router.include_router(calendar_router)
 app.include_router(api_router)
 
 # ====== STARTUP ======
@@ -760,7 +1053,9 @@ async def startup_event():
     await db.budget_categories.create_index([("user_id", 1), ("month", 1), ("year", 1)])
     await db.goals.create_index([("user_id", 1)])
     await db.notifications.create_index([("user_id", 1), ("created_at", -1)])
+    await db.notifications.create_index([("user_id", 1), ("dedupe_key", 1)])
     await db.push_tokens.create_index([("user_id", 1), ("token", 1)], unique=True)
+    await db.recurring_payments.create_index([("user_id", 1), ("active", 1)])
 
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@finwise.com")
     admin_password = os.environ.get("ADMIN_PASSWORD", "Admin123!")
