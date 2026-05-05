@@ -1,6 +1,7 @@
 import { Stack } from 'expo-router';
 import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 import { AuthProvider } from '../contexts/AuthContext';
+import { GroupProvider } from '../contexts/GroupContext';
 import { StatusBar } from 'expo-status-bar';
 
 function RootContent() {
@@ -17,7 +18,9 @@ export default function RootLayout() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <RootContent />
+        <GroupProvider>
+          <RootContent />
+        </GroupProvider>
       </AuthProvider>
     </ThemeProvider>
   );
